@@ -1,0 +1,58 @@
+CREATE DATABASE IF NOT EXISTS prince_business
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+
+USE prince_business;
+
+CREATE TABLE IF NOT EXISTS users (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  username VARCHAR(120) NOT NULL,
+  name VARCHAR(160) NOT NULL,
+  role VARCHAR(40) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  profile_json JSON NOT NULL,
+  failed_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  locked_until DATETIME NULL,
+  session_version INT UNSIGNED NOT NULL DEFAULT 0,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY users_username_unique (username),
+  KEY users_role_index (role)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS user_registration_requests (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  username VARCHAR(120) NOT NULL,
+  name VARCHAR(160) NOT NULL,
+  role VARCHAR(40) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  profile_json JSON NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY registration_username_unique (username)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS password_reset_requests (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id BIGINT UNSIGNED NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY password_reset_user_unique (user_id),
+  CONSTRAINT password_reset_user_fk
+    FOREIGN KEY (user_id) REFERENCES users (id)
+    ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS app_state (
+  state_key VARCHAR(80) NOT NULL,
+  state_value JSON NOT NULL,
+  state_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
+  updated_by BIGINT UNSIGNED NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (state_key),
+  CONSTRAINT app_state_updated_by_fk
+    FOREIGN KEY (updated_by) REFERENCES users (id)
+    ON DELETE SET NULL
+) ENGINE=InnoDB;
