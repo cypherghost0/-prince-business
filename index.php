@@ -1,3 +1,9 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/backend/bootstrap.php';
+sendSecurityHeaders();
+header('Cache-Control: no-store');
+?>
 <!DOCTYPE html>
 <html lang="en">
 
@@ -20,22 +26,41 @@
 
             <h1>LE PRINCE BUSINESS GROUP LTD</h1>
 
-            <input type="text" id="loginUsername" placeholder="Username" autocomplete="username" required>
+            <p id="loginMessage" class="form-message error hidden" role="alert"></p>
 
-            <div class="password-field">
-                <input type="password" id="loginPassword" placeholder="Password">
-                <button type="button" class="password-toggle" data-password-toggle="loginPassword"
-                    aria-controls="loginPassword" aria-pressed="false" aria-label="Show password">Show</button>
-            </div>
+            <form id="loginCredentialsStep" class="login-step" onsubmit="event.preventDefault(); login();" novalidate>
+                <label class="visually-hidden" for="loginUsername">Username</label>
+                <input type="text" id="loginUsername" placeholder="Username" autocomplete="username" required>
 
-            <button onclick="login()">SIGN IN</button>
+                <label class="visually-hidden" for="loginPassword">Password</label>
+                <div class="password-field">
+                    <input type="password" id="loginPassword" placeholder="Password" autocomplete="current-password" required>
+                    <button type="button" class="password-toggle" data-password-toggle="loginPassword"
+                        aria-controls="loginPassword" aria-pressed="false" aria-label="Show password">Show</button>
+                </div>
 
-            <div class="login-links">
-                <button type="button" class="secondary-button" onclick="openRegistrationModal()">Sign Up</button>
-                <button type="button" class="secondary-button"
-                    onclick="openForgotPasswordModal(document.getElementById('loginUsername').value.trim())">Forgot
-                    Password</button>
-            </div>
+                <button id="loginButton" type="submit">SIGN IN</button>
+
+                <div class="login-links">
+                    <button type="button" class="secondary-button" onclick="openRegistrationModal()">Sign Up</button>
+                    <button type="button" class="secondary-button"
+                        onclick="openForgotPasswordModal(document.getElementById('loginUsername').value.trim())">Forgot
+                        Password</button>
+                </div>
+            </form>
+
+            <form id="twoFactorStep" class="login-step hidden" onsubmit="verifyTwoFactorLogin(event)" novalidate>
+                <h2 class="login-step-title">Two-step verification</h2>
+                <p id="twoFactorHint" class="login-step-hint"></p>
+                <label class="visually-hidden" for="twoFactorCode">Verification code</label>
+                <input id="twoFactorCode" class="code-input" type="text" inputmode="numeric" pattern="[0-9]*"
+                    maxlength="6" autocomplete="one-time-code" placeholder="••••••" required>
+                <button id="twoFactorVerifyButton" type="submit">VERIFY</button>
+                <div class="login-links">
+                    <button type="button" class="secondary-button" onclick="cancelTwoFactorStep()">Back</button>
+                    <button type="button" id="twoFactorResend" class="secondary-button" onclick="resendTwoFactorCode()">Send a new code</button>
+                </div>
+            </form>
 
             <div class="demo-login">
                 <b>OUR VALUES</b><br>
@@ -61,7 +86,7 @@
 
                 <label for="registrationImage">Profile Photo *</label>
                 <div class="profile-upload">
-                    <img id="registrationImagePreview" src="https://via.placeholder.com/120" alt="Profile preview">
+                    <img id="registrationImagePreview" src="assets/avatar-placeholder.svg" alt="Profile preview">
                     <input id="registrationImage" type="file" accept=".jpg,.jpeg,image/jpeg" required>
                     <small>Only JPG/JPEG images allowed. Maximum size: 1.2 MB.</small>
                 </div>
@@ -86,6 +111,10 @@
                     <div>
                         <label for="registrationPhone">Applicant's phone number *</label>
                         <input id="registrationPhone" type="tel" required>
+                    </div>
+                    <div>
+                        <label for="registrationEmail">Email address</label>
+                        <input id="registrationEmail" type="email" maxlength="190" autocomplete="email" placeholder="Optional">
                     </div>
                     <div>
                         <label for="registrationGender">Gender *</label>
@@ -1019,31 +1048,50 @@
                                 </strong>
                             </div>
 
+                        </div>
 
+                        <fieldset class="payment-method">
+                            <legend>Payment method</legend>
+                            <label class="payment-option">
+                                <input type="radio" name="paymentMethod" value="CASH" checked onchange="updatePaymentMethodFields()">
+                                <span>💵 Cash</span>
+                            </label>
+                            <label class="payment-option hidden" id="mobileMoneyOption">
+                                <input type="radio" name="paymentMethod" value="MOBILE_MONEY" onchange="updatePaymentMethodFields()">
+                                <span>📱 Mobile Money</span>
+                            </label>
+                        </fieldset>
+
+                        <div id="cashPaymentFields" class="sale-calculator">
                             <div>
-                                <span>Amount Paid</span>
-
-                                <input id="amountPaid" type="number" placeholder="Enter amount"
+                                <label for="amountPaid">Amount Paid</label>
+                                <input id="amountPaid" type="number" min="0" inputmode="numeric" placeholder="Enter amount"
                                     oninput="calculateChange()">
-
                             </div>
-
 
                             <div>
                                 <span>Change</span>
-
                                 <strong id="change">
                                     0 RWF
                                 </strong>
                             </div>
-
                         </div>
 
+                        <div id="mobileMoneyFields" class="mobile-money-fields hidden">
+                            <label for="momoPhone">Customer mobile-money number</label>
+                            <input id="momoPhone" type="tel" inputmode="tel" placeholder="07XXXXXXXX" autocomplete="off">
+                            <label for="momoProvider">Network</label>
+                            <select id="momoProvider">
+                                <option value="">Detect from number</option>
+                            </select>
+                            <small>The customer approves the payment on their phone with their PIN. The sale is saved only after the money is received.
+                                <span id="momoTestBadge" class="test-badge hidden">Test mode</span></small>
+                        </div>
 
-                        <input type="tel" id="customerPhone" placeholder="Customer phone number">
+                        <input type="tel" id="customerPhone" placeholder="Customer phone number (optional)">
 
 
-                        <button class="success-button full" onclick="completeSale()">
+                        <button id="completeSaleButton" class="success-button full" onclick="completeSale()">
                             COMPLETE SALE
                         </button>
 
@@ -1606,6 +1654,16 @@
                             </strong>
                         </p>
 
+                        <p>
+                            PAYMENT
+                            <strong id="receiptPaymentMethod">Cash</strong>
+                        </p>
+
+                        <p id="receiptPaymentReferenceRow" class="hidden">
+                            REFERENCE
+                            <strong id="receiptPaymentReference"></strong>
+                        </p>
+
                     </div>
 
 
@@ -1899,6 +1957,47 @@
 
             </section>
 
+            <!-- ================= MOBILE MONEY PAYMENTS ================= -->
+            <section id="paymentsPage" class="page hidden">
+                <div class="page-header">
+                    <div>
+                        <h2>Mobile Money Payments</h2>
+                        <p>Payments collected through pawaPay. Completed payments that are not linked to a sale need reconciliation.</p>
+                    </div>
+                    <button type="button" class="secondary-button" onclick="renderPaymentsPage()">Refresh</button>
+                </div>
+                <div class="table-toolbar">
+                    <label class="visually-hidden" for="paymentsSearch">Search payments</label>
+                    <input id="paymentsSearch" type="search" placeholder="Search cashier, phone or reference" oninput="filterPaymentsTable()">
+                    <label class="visually-hidden" for="paymentsStatusFilter">Filter by status</label>
+                    <select id="paymentsStatusFilter" onchange="filterPaymentsTable()">
+                        <option value="">All statuses</option>
+                        <option value="COMPLETED">Received</option>
+                        <option value="PROCESSING">Waiting for customer</option>
+                        <option value="PENDING">Checking</option>
+                        <option value="FAILED">Failed</option>
+                    </select>
+                    <span id="paymentsSummary" class="table-summary"></span>
+                </div>
+                <div class="table-container">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Cashier</th>
+                                <th>Phone</th>
+                                <th>Network</th>
+                                <th>Amount</th>
+                                <th>Status</th>
+                                <th>Sale</th>
+                                <th>Reference</th>
+                            </tr>
+                        </thead>
+                        <tbody id="paymentsTable"></tbody>
+                    </table>
+                </div>
+            </section>
+
         </main>
 
     </div>
@@ -1932,7 +2031,7 @@
 
                 <div class="profile-upload">
 
-                    <img id="profilePreview" src="https://via.placeholder.com/120" alt="Profile preview">
+                    <img id="profilePreview" src="assets/avatar-placeholder.svg" alt="Profile preview">
 
                     <input type="file" id="workerImage" accept=".jpg,.jpeg" required>
 
@@ -1963,6 +2062,10 @@
                     <div>
                         <label for="workerPhone">Applicant's phone number *</label>
                         <input id="workerPhone" type="tel" required>
+                    </div>
+                    <div>
+                        <label for="workerEmail">Email address</label>
+                        <input id="workerEmail" type="email" maxlength="190" autocomplete="off" placeholder="Optional">
                     </div>
                     <div>
                         <label for="workerGender">Gender *</label>
@@ -2091,11 +2194,18 @@
                 <button type="button" onclick="closeProfileModal()" aria-label="Close profile">×</button>
             </div>
             <form id="profileForm">
-                <label for="profileName">Full names *</label>
-                <input id="profileName" type="text" required>
+                <label for="profileName">Full names</label>
+                <input id="profileName" type="text" readonly aria-describedby="profileIdentityHint">
+
+                <label for="profileUsername">Username</label>
+                <input id="profileUsername" type="text" readonly aria-describedby="profileIdentityHint">
+                <small id="profileIdentityHint">Your name and username identify your sales and reports. Ask the IT System Manager to change them.</small>
 
                 <label for="profilePhone">Phone number *</label>
-                <input id="profilePhone" type="tel" required>
+                <input id="profilePhone" type="tel" required autocomplete="tel">
+
+                <label for="profileEmail">Email address</label>
+                <input id="profileEmail" type="email" maxlength="190" autocomplete="email" placeholder="Used for verification codes and notifications">
 
                 <label>Address</label>
                 <div class="address-grid">
@@ -2106,31 +2216,15 @@
                     <input id="profileVillage" type="text" placeholder="Village">
                 </div>
 
-                <label for="profileUsername">Username *</label>
-                <input id="profileUsername" type="text" required>
-
                 <label>Profile photo</label>
                 <div class="profile-upload">
-                    <img id="profileAccountPreview" src="https://via.placeholder.com/120" alt="Profile preview">
+                    <img id="profileAccountPreview" src="assets/avatar-placeholder.svg" alt="Profile preview">
                     <input id="profileImage" type="file" accept=".jpg,.jpeg,image/jpeg">
                     <small>Leave empty to keep the current photo. Only JPG/JPEG images are allowed.</small>
                 </div>
 
-                <label for="profilePassword">New password</label>
-                <div class="password-field">
-                    <input id="profilePassword" type="password" autocomplete="new-password" minlength="8">
-                    <button type="button" class="password-toggle" data-password-toggle="profilePassword"
-                        aria-controls="profilePassword" aria-pressed="false" aria-label="Show password">Show</button>
-                </div>
-                <small>Leave empty to keep the current password. If entered, use 8 or more characters with uppercase and lowercase letters, a number, and a symbol.</small>
-
-                <label for="profilePasswordConfirm">Confirm new password</label>
-                <div class="password-field">
-                    <input id="profilePasswordConfirm" type="password" autocomplete="new-password" minlength="8">
-                    <button type="button" class="password-toggle" data-password-toggle="profilePasswordConfirm"
-                        aria-controls="profilePasswordConfirm" aria-pressed="false"
-                        aria-label="Show password">Show</button>
-                </div>
+                <p class="profile-security-link">Password changes are made by the IT System Manager.
+                    <button type="button" class="link-button" onclick="closeProfileModal(); openSecurityModal();">Manage two-step verification</button></p>
 
                 <button class="primary-button full" type="submit">SAVE PROFILE</button>
             </form>
@@ -2315,7 +2409,97 @@
 
 
 
-    <script src="backend.js"></script>
+    <!-- ================= MOBILE MONEY PAYMENT DIALOG ================= -->
+    <div id="paymentModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="paymentModalTitle">
+        <div class="modal-content payment-modal-content">
+            <div id="paymentStatusIcon" class="payment-status-icon" data-state="waiting" aria-hidden="true"></div>
+            <h2 id="paymentModalTitle">Waiting for customer approval</h2>
+            <p id="paymentModalMessage" aria-live="polite"></p>
+            <dl class="payment-summary">
+                <div><dt>Amount</dt><dd id="paymentSummaryAmount"></dd></div>
+                <div><dt>Phone</dt><dd id="paymentSummaryPhone"></dd></div>
+                <div><dt>Network</dt><dd id="paymentSummaryProvider"></dd></div>
+            </dl>
+            <div class="modal-actions">
+                <button type="button" id="paymentCheckButton" class="secondary-button hidden">Check again</button>
+                <button type="button" id="paymentCancelButton" class="secondary-button">Stop waiting</button>
+                <button type="button" id="paymentDoneButton" class="primary-button hidden">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================= SECURITY / TWO-STEP VERIFICATION ================= -->
+    <div id="securityModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="securityModalTitle">
+        <div class="modal-content security-modal-content">
+            <div class="modal-header">
+                <h2 id="securityModalTitle">Account security</h2>
+                <button type="button" id="securityCloseButton" onclick="closeSecurityModal()" aria-label="Close security settings">×</button>
+            </div>
+
+            <p id="securityRequiredNotice" class="form-message warning hidden">Your role requires two-step verification. Set it up to continue.</p>
+
+            <div class="security-status-row">
+                <span>Two-step verification</span>
+                <strong id="securityStatus" class="security-status off">Off</strong>
+            </div>
+
+            <p id="securityMessage" class="form-message error hidden" role="alert"></p>
+
+            <label for="securityPassword">Current password</label>
+            <div class="password-field">
+                <input id="securityPassword" type="password" autocomplete="current-password">
+                <button type="button" class="password-toggle" data-password-toggle="securityPassword"
+                    aria-controls="securityPassword" aria-pressed="false" aria-label="Show password">Show</button>
+            </div>
+
+            <div id="securityChooseStep">
+                <p class="security-intro">Choose how you receive your sign-in code:</p>
+                <div class="security-methods">
+                    <button type="button" class="security-method" data-2fa-method="totp" onclick="startTwoFactorSetup('totp')">
+                        <strong>Authenticator app</strong><span>Google or Microsoft Authenticator, Authy. Works offline. Recommended.</span>
+                    </button>
+                    <button type="button" class="security-method" data-2fa-method="sms" onclick="startTwoFactorSetup('sms')">
+                        <strong>SMS code</strong><span>Sent to the phone number in your profile.</span>
+                    </button>
+                    <button type="button" class="security-method" data-2fa-method="email" onclick="startTwoFactorSetup('email')">
+                        <strong>Email code</strong><span>Sent to the email address in your profile.</span>
+                    </button>
+                </div>
+                <button type="button" id="securityDisableButton" class="link-button danger hidden" onclick="disableTwoFactor()">Turn off two-step verification</button>
+            </div>
+
+            <form id="securitySetupStep" class="hidden" onsubmit="confirmTwoFactorSetup(event)" novalidate>
+                <p id="securitySetupHint" class="security-intro"></p>
+                <div id="securityTotpDetails" class="totp-details hidden">
+                    <span>Setup key</span>
+                    <code id="securityTotpSecret"></code>
+                    <a id="securityTotpLink" href="#">Open in authenticator app (on this phone)</a>
+                </div>
+                <label for="securityCode">6-digit code</label>
+                <input id="securityCode" class="code-input" type="text" inputmode="numeric" maxlength="6"
+                    autocomplete="one-time-code" placeholder="••••••">
+                <div class="modal-actions">
+                    <button type="button" class="secondary-button" onclick="resetSecuritySetup()">Back</button>
+                    <button type="submit" id="securityConfirmButton" class="primary-button">Turn on</button>
+                </div>
+            </form>
+
+            <section id="securityTestSection" class="security-test hidden" aria-labelledby="securityTestTitle">
+                <h3 id="securityTestTitle">Test SMS and email delivery</h3>
+                <p>Check the SMS and email settings in <code>.env</code>.</p>
+                <div class="security-test-row">
+                    <input id="securityTestPhone" type="tel" placeholder="07XXXXXXXX" aria-label="Test phone number">
+                    <button type="button" id="securityTestSmsButton" class="secondary-button" onclick="sendTestNotification('sms')">Send test SMS</button>
+                </div>
+                <div class="security-test-row">
+                    <input id="securityTestEmail" type="email" placeholder="name@example.com" aria-label="Test email address">
+                    <button type="button" id="securityTestEmailButton" class="secondary-button" onclick="sendTestNotification('email')">Send test email</button>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <script src="backend.js?v=<?= filemtime(__DIR__ . DIRECTORY_SEPARATOR . 'backend.js') ?>"></script>
     <script src="script.js?v=<?= filemtime(__DIR__ . DIRECTORY_SEPARATOR . 'script.js') ?>"></script>
 </body>
 

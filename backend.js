@@ -42,6 +42,12 @@
             );
         }
 
+        if (response.status === 419 && !options.retried && action !== "auth/me") {
+            // The security token expired (for example after a session timeout): fetch a fresh one and retry once.
+            await request("auth/me");
+            return request(action, Object.assign({}, options, { retried: true }));
+        }
+
         if (!response.ok) {
             const error = new Error(result.error || `Backend request failed (${response.status}).`);
             error.status = response.status;
@@ -50,6 +56,8 @@
 
         if (result.csrf)
             csrfToken = result.csrf;
+        if (result.config)
+            window.appConfig = result.config;
 
         return result;
     }

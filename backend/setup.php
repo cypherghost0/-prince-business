@@ -3,11 +3,14 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/config.php';
 
+ensureEnvironmentFile();
+sendSecurityHeaders();
+
 session_name('prince_setup');
 session_set_cookie_params([
     'lifetime' => 0,
     'path' => '/',
-    'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+    'secure' => requestIsHttps(),
     'httponly' => true,
     'samesite' => 'Strict',
 ]);
@@ -69,7 +72,7 @@ try {
                     $profile,
                 ]);
                 $pdo->commit();
-                header('Location: ../bar.html', true, 303);
+                header('Location: ../index.php', true, 303);
                 exit;
             }
         } finally {
@@ -121,7 +124,7 @@ function escapeHtml(string $value): string
 <main>
     <h1>Initial system setup</h1>
     <?php if ($complete): ?>
-        <p class="note">An account already exists, so initial setup is disabled. <a href="../bar.html">Open the application</a>.</p>
+        <p class="note">An account already exists, so initial setup is disabled. <a href="../index.php">Open the application</a>.</p>
     <?php else: ?>
         <p class="note">Create the first IT System Manager account. This one-time setup is disabled as soon as the account is created.</p>
         <?php if ($error !== ''): ?><p class="error"><?= escapeHtml($error) ?></p><?php endif; ?>

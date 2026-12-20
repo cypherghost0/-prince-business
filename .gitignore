@@ -1,0 +1,15 @@
+# Configuration with secrets
+.env
+.env.*
+!.env.example
+
+# Database dumps and backups contain staff personal data and password hashes
+*.sql
+!backend/schema.sql
+private/
+storage/
+
+# Logs / OS / editor
+*.log
+.DS_Store
+Thumbs.db

@@ -1,25 +1,77 @@
 # PHP and MySQL backend
 
-The app is served through PHP and uses MySQL for authentication and shared application data. Do not open `bar.html` as a `file://` URL; PHP must serve it so the browser can call the API.
+The app is served by PHP and stores everything in MySQL or MariaDB. Open `index.php` through the web server; do not open files with a `file://` URL.
 
-## Local setup
+## Local setup (XAMPP)
 
-1. Install PHP 8.1+ with PDO MySQL enabled, and MySQL 8+.
-2. Run `backend/schema.sql` in MySQL Workbench or phpMyAdmin.
-3. Configure `DB_HOST`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` in the PHP web-server environment. The local defaults are `127.0.0.1`, `prince_business`, `root`, and an empty password; use a dedicated MySQL account in production.
-4. Serve the project root using Apache/PHP (for example, put the project under XAMPP's `htdocs`) or run `php -S 127.0.0.1:8000` from the project root.
-5. Visit `/backend/setup.php` once to create the initial IT System Manager account. The setup page disables itself after the first account is created.
-6. Open `/bar.html`, sign in, and use the IT account to create the business owner and other staff accounts.
+1. Install PHP 8.1+ with the `pdo_mysql`, `openssl`, `curl` and `fileinfo` extensions enabled (they are on by default in XAMPP), and MySQL 8+ or MariaDB 10.4+.
+2. Create the database: `CREATE DATABASE prince_business CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`
+3. Put the project under `htdocs`, or run `php -S 127.0.0.1:8000 router.php` from the project root. The router applies the same file protection as `.htaccess`.
+4. Visit `/backend/setup.php` once. It creates `.env` from `.env.example` with a random `APP_KEY`, creates or upgrades the tables, and asks for the first IT System Manager account. It disables itself after that account exists.
+5. Open `/index.php`, sign in, and use the IT account to create staff accounts or approve sign-up requests.
 
-When upgrading an existing database, run the updated `backend/schema.sql` once to create the account-registration and password-reset request tables. Applicants can sign up from the sign-in page using the same profile information required for account creation. Applicants cannot select their role; IT assigns it during approval. Requests stay pending until an IT System Manager approves or rejects them, and passwords are stored as hashes. Locked users can submit a password-reset request from the sign-in page; the request does not change the password until IT resets it.
+Tables are created and upgraded automatically on the first request after an update (`backend/lib/schema.php`). You can also run `php backend/migrate.php`. `backend/schema.sql` is only needed if you prefer to create the tables by hand.
 
-## Backend behavior
+## Configuration (`.env`)
 
-- Passwords are stored using PHP's `password_hash()` and checked with `password_verify()`. They are never returned by the API or stored in app-state JSON.
-- PHP sessions use HttpOnly, SameSite cookies, CSRF tokens, a three-minute inactivity timeout, and account lockout after repeated failed sign-in attempts.
-- IT manages user creation, registration-request approval/rejection, password-reset request review, deletion, and password resets. Registration requests cannot sign in before approval. Protected IT and owner accounts cannot be deleted.
-- Application collections are persisted in the MySQL `app_state` table as versioned JSON snapshots to support the existing app modules without changing their UI flows. The API scopes sensitive collections by role, checks write permissions, and detects concurrent edits. User accounts and password hashes are stored separately in `users`.
-- Agency Banking and Airtel Money Shop stock requests are reviewed by the Business Owner; other shop requests remain in the Stock Manager queue.
-- Legacy data previously saved only in browser local storage is not automatically imported. Make a secure backup before deploying this backend.
+All settings live in `.env` (see `.env.example`). Real environment variables override the file. To keep `.env` outside the web root, set `PRINCE_ENV_FILE` to its path.
 
-Keep the database and PHP error logs private. Use HTTPS and a dedicated database user before exposing this app outside a trusted local network.
+| Setting | Purpose |
+| --- | --- |
+| `APP_ENV` | `local` or `production`. In production the `log` SMS/email drivers and the `fake` payment driver are disabled. |
+| `APP_KEY` | Encrypts authenticator-app secrets. If you change it, everyone using an authenticator app must set it up again. |
+| `DB_*` | Database connection. Use a dedicated database user in production, not `root`. |
+| `SESSION_IDLE_MINUTES` | Minutes of inactivity before sign-out (default 15). |
+| `TWO_FACTOR_REQUIRED_ROLES` | For example `IT,OWNER`: these users must set up two-step verification at their next sign-in. |
+| `SMS_DRIVER` | `africastalking`, `twilio`, `log` or `none`. |
+| `MAIL_DRIVER` | `smtp`, `log` or `none`. |
+| `PAYMENT_DRIVER` | `pawapay`, `fake` (local testing) or `none`. |
+
+### SMS
+
+- **Africa's Talking** (covers MTN and Airtel Rwanda): set `AFRICASTALKING_USERNAME` (`sandbox` while testing), `AFRICASTALKING_API_KEY`, and optionally `AFRICASTALKING_SENDER_ID`.
+- **Twilio**: set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM` (a phone number or a Messaging Service SID that starts with `MG`).
+- Local numbers such as `0788123456` are converted to `250788123456` (`DEFAULT_COUNTRY_CODE`).
+
+### Email
+
+Use `MAIL_DRIVER=smtp` with `SMTP_HOST`, `SMTP_PORT`, `SMTP_ENCRYPTION` (`tls` on port 587, `ssl` on port 465), `SMTP_USERNAME`, `SMTP_PASSWORD` and `MAIL_FROM_ADDRESS`. For Gmail, use an App Password, not the account password.
+
+The IT System Manager can check both channels under **Security → Test SMS and email delivery**.
+
+The app sends these messages, by email and/or SMS, whenever a channel is configured:
+- sign-in and setup codes for two-step verification;
+- IT alerts when someone signs up or asks for a password reset;
+- a notice to the staff member when their account is approved or IT resets their password.
+
+### Mobile money (pawaPay)
+
+1. Create a pawaPay account. Copy the API token from the sandbox Dashboard first; production uses a separate Dashboard and token.
+2. Set `PAYMENT_DRIVER=pawapay`, `PAWAPAY_ENV=sandbox` and `PAWAPAY_API_TOKEN`.
+3. In the pawaPay Dashboard, set the **deposit callback URL** to `https://YOUR-DOMAIN/backend/api.php?action=payments/callback`.
+4. When testing is done, switch to `PAWAPAY_ENV=production` with the production token.
+
+How it works:
+- The cashier selects **Mobile Money**, enters the customer's MTN or Airtel number, and the customer approves on their phone with their PIN.
+- The sale is saved only after pawaPay reports the payment as `COMPLETED`.
+- The server re-checks the status with pawaPay rather than trusting the callback body.
+- Each payment can be linked to only one sale, and its amount must equal the sale total.
+- Payments that complete after the cashier stopped waiting show as **Not linked — reconcile** under **Mobile Money** (visible to the Owner and IT).
+
+For a quick local demo with no account, `PAYMENT_DRIVER=fake` and `APP_ENV=local` simulate a payment that completes after about 8 seconds. Numbers ending in `000` simulate a failed payment.
+
+## Security behaviour
+
+- **Passwords:** stored with `password_hash()` and upgraded automatically when the algorithm changes. They are never returned by the API.
+- **Sessions:** HttpOnly, SameSite=Strict cookies and CSRF tokens on every write, including sign-in. Sessions expire after the configured idle time.
+- **Two-step verification:** each user can choose an authenticator app (TOTP), SMS or email under **Security**. Authenticator secrets are encrypted with `APP_KEY`, and a code cannot be used twice. If someone loses their device, IT can turn it off when resetting their password.
+- **Sign-in throttling:** limits apply per IP address and per username + IP. Wrong guesses can no longer lock a colleague's account.
+- **Server-side checks on data:**
+  - Uploaded photos and PDFs are verified.
+  - Staff cannot change their own name or username, which identify their records.
+  - Staff cannot approve their own stock requests or change past sales.
+  - Every new sale must match the prices in the seller's stock and must reduce that stock.
+- **HTTP headers:** a Content-Security-Policy and the other security headers are sent on every page.
+- **Protected files:** `.htaccess` (Apache) and `router.php` (built-in server) block `.env`, SQL dumps, archives and the backend library folder.
+
+Keep database dumps out of the web root and out of git. They contain staff personal data and password hashes. Use HTTPS before exposing the app beyond a trusted local network.

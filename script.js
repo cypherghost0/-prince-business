@@ -1,3 +1,50 @@
+/* =========================================================
+   SAFE RENDERING HELPERS
+   Values from the server can be edited by other staff accounts,
+   so everything placed into HTML goes through these helpers.
+========================================================= */
+
+const AVATAR_PLACEHOLDER = "assets/avatar-placeholder.svg";
+
+function jsArg(value) {
+    return safe(JSON.stringify(value === undefined ? null : value));
+}
+
+function safeImageSrc(value, fallback = AVATAR_PLACEHOLDER) {
+    const src = typeof value === "string" ? value.trim() : "";
+    if (/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(src) ||
+        /^(assets\/|https:\/\/)[^"'<>\s]*$/.test(src))
+        return src;
+    return fallback;
+}
+
+function safePdfHref(value) {
+    return typeof value === "string" &&
+        /^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/.test(value)
+        ? value
+        : "";
+}
+
+// Browsers block opening data: URLs directly, so PDFs open as blob URLs.
+document.addEventListener("click", event => {
+    const link = event.target.closest ? event.target.closest("[data-pdf]") : null;
+    if (!link)
+        return;
+    event.preventDefault();
+    const dataUrl = safePdfHref(link.dataset.pdf);
+    if (!dataUrl) {
+        alert("This PDF file is not available.");
+        return;
+    }
+    const binary = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++)
+        bytes[index] = binary.charCodeAt(index);
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    window.open(url, "_blank", "noopener");
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
+
 let workers = JSON.parse(
     localStorage.getItem("bar_workers") || "[]"
 );
@@ -145,6 +192,9 @@ function logActivity(type, description) {
 
         by:
             currentUser ? currentUser.name : "System",
+
+        username:
+            currentUser ? currentUser.username : "",
 
         role:
             currentUser ? currentUser.role : "",
@@ -300,31 +350,139 @@ function logAuthenticationEvent(account, eventType, description) {
     saveAllData();
 }
 
+let twoFactorLoginMethod = "";
+
 async function login() {
     const username = document.getElementById("loginUsername").value.trim();
     const password = document.getElementById("loginPassword").value;
+    const button = document.getElementById("loginButton");
 
     if (!username || !password) {
-        alert("Enter your username and password.");
+        showLoginMessage("Enter your username and password.");
         return;
     }
 
+    setButtonLoading(button, true, "Signing in…");
+    showLoginMessage("");
     try {
         const result = await window.backendRequest("auth/login", {
             method: "POST",
             body: { username, password }
         });
-        const state = await window.backendRequest("state");
-        window.backendHydrateApp(state);
-        currentUser = result.user;
-        localStorage.setItem("bar_current_user", JSON.stringify(currentUser));
-        localStorage.setItem(SESSION_LAST_ACTIVITY_KEY, String(Date.now()));
-        logActivity("LOGIN_SUCCESS", `Signed in as ${currentUser.role}.`);
-        startApplication();
+        document.getElementById("loginPassword").value = "";
+        if (result.twoFactorRequired) {
+            showTwoFactorStep(result.method, result.destination);
+            return;
+        }
+        await finishSignIn(result);
     } catch (error) {
-        if (error.status === 423)
-            openForgotPasswordModal(username);
-        alert(error.message);
+        showLoginMessage(error.message);
+        if (error.status === 429)
+            showLoginMessage(`${error.message} If you forgot your password, use Forgot Password.`);
+    } finally {
+        setButtonLoading(button, false);
+    }
+}
+
+async function finishSignIn(result) {
+    currentUser = result.user;
+    if (result.config)
+        window.appConfig = result.config;
+    if (currentUser.twoFactorSetupRequired) {
+        openSecurityModal({ required: true });
+        return;
+    }
+    const state = await window.backendRequest("state");
+    window.backendHydrateApp(state);
+    localStorage.setItem("bar_current_user", JSON.stringify(currentUser));
+    localStorage.setItem(SESSION_LAST_ACTIVITY_KEY, String(Date.now()));
+    logActivity("LOGIN_SUCCESS", `Signed in as ${currentUser.role}.`);
+    startApplication();
+}
+
+function showLoginMessage(message, type = "error") {
+    const element = document.getElementById("loginMessage");
+    if (!element)
+        return;
+    element.textContent = message || "";
+    element.className = `form-message ${type}`;
+    element.classList.toggle("hidden", !message);
+}
+
+function setButtonLoading(button, loading, label) {
+    if (!button)
+        return;
+    if (loading) {
+        button.dataset.label = button.textContent;
+        button.textContent = label || "Please wait…";
+        button.disabled = true;
+        button.classList.add("is-loading");
+    } else {
+        if (button.dataset.label)
+            button.textContent = button.dataset.label;
+        button.disabled = false;
+        button.classList.remove("is-loading");
+    }
+}
+
+function showTwoFactorStep(method, destination) {
+    twoFactorLoginMethod = method;
+    document.getElementById("loginCredentialsStep").classList.add("hidden");
+    document.getElementById("twoFactorStep").classList.remove("hidden");
+    document.getElementById("twoFactorResend").classList.toggle("hidden", method === "totp");
+    document.getElementById("twoFactorHint").textContent = method === "totp"
+        ? "Enter the 6-digit code from your authenticator app."
+        : `We sent a 6-digit code by ${method === "sms" ? "SMS" : "email"} to ${destination}.`;
+    const input = document.getElementById("twoFactorCode");
+    input.value = "";
+    input.focus();
+}
+
+function cancelTwoFactorStep() {
+    twoFactorLoginMethod = "";
+    document.getElementById("twoFactorStep").classList.add("hidden");
+    document.getElementById("loginCredentialsStep").classList.remove("hidden");
+    showLoginMessage("");
+    document.getElementById("loginPassword").focus();
+}
+
+async function verifyTwoFactorLogin(event) {
+    event?.preventDefault();
+    const code = document.getElementById("twoFactorCode").value.replace(/\s+/g, "");
+    if (!/^[0-9]{6}$/.test(code)) {
+        showLoginMessage("Enter the 6-digit code.");
+        return;
+    }
+    const button = document.getElementById("twoFactorVerifyButton");
+    setButtonLoading(button, true, "Verifying…");
+    try {
+        const result = await window.backendRequest("auth/2fa/verify", {
+            method: "POST",
+            body: { code }
+        });
+        showLoginMessage("");
+        await finishSignIn(result);
+    } catch (error) {
+        showLoginMessage(error.message);
+        if (error.status === 401)
+            cancelTwoFactorStep();
+    } finally {
+        setButtonLoading(button, false);
+    }
+}
+
+async function resendTwoFactorCode() {
+    const button = document.getElementById("twoFactorResend");
+    setButtonLoading(button, true, "Sending…");
+    try {
+        const result = await window.backendRequest("auth/2fa/resend", { method: "POST", body: {} });
+        showLoginMessage(`A new code was sent to ${result.destination}.`, "success");
+    } catch (error) {
+        showLoginMessage(error.message);
+        if (error.status === 401)
+            cancelTwoFactorStep();
+    } finally {
+        setButtonLoading(button, false);
     }
 }
 
@@ -340,7 +498,7 @@ function closeRegistrationModal() {
         modal.classList.add("hidden");
 
     document.getElementById("registrationForm").reset();
-    document.getElementById("registrationImagePreview").src = "https://via.placeholder.com/120";
+    document.getElementById("registrationImagePreview").src = AVATAR_PLACEHOLDER;
 }
 
 document.getElementById("registrationImage").addEventListener("change", function (event) {
@@ -400,6 +558,7 @@ document.getElementById("registrationForm").addEventListener("submit", async fun
         nationalId: "",
         nationalIdName: nationalId ? nationalId.name : "",
         phone: document.getElementById("registrationPhone").value.trim(),
+        email: document.getElementById("registrationEmail").value.trim(),
         fatherName: document.getElementById("registrationFatherName").value.trim(),
         fatherPhone: document.getElementById("registrationFatherPhone").value.trim(),
         motherName: document.getElementById("registrationMotherName").value.trim(),
@@ -549,8 +708,7 @@ function startApplication() {
         document.getElementById("sidebarProfileImage");
 
     sidebarProfileImage.src =
-        currentUser.image ||
-        "https://via.placeholder.com/85";
+        safeImageSrc(currentUser.image);
 
     sidebarProfileImage.classList.remove("hidden");
 
@@ -965,7 +1123,12 @@ function buildMenu() {
         );
     }
 
+    if (["OWNER", "IT"].includes(currentUser.role) ||
+        (salesInventoryRoles.includes(currentUser.role) && window.appConfig?.payments?.enabled))
+        addMenuItem(menu, "📱 Mobile Money", "paymentsPage");
+
     addMenuItem(menu, "👤 My Profile", "profilePage");
+    addMenuItem(menu, "🔐 Security", "securityPage");
 
 }
 
@@ -1072,6 +1235,16 @@ function showPage(pageId) {
         openProfileModal();
         return;
     }
+
+    if (pageId === "securityPage") {
+        if (currentUser)
+            openSecurityModal();
+        return;
+    }
+
+    if (pageId === "paymentsPage" &&
+        (!currentUser || !["OWNER", "IT", ...salesInventoryRoles].includes(currentUser.role)))
+        return;
 
     if (pageId === "jibuStartupMaterialsPage" && (!currentUser || currentUser.role !== "JIBU"))
         return;
@@ -1197,7 +1370,10 @@ function showPage(pageId) {
             "Business Startup Capital",
 
         startupCapitalPage:
-            "Startup Capital Evaluation"
+            "Startup Capital Evaluation",
+
+        paymentsPage:
+            "Mobile Money Payments"
 
     };
 
@@ -1234,8 +1410,13 @@ function showPage(pageId) {
     if (pageId === "stockStatusPage")
         renderStockStatus();
 
-    if (pageId === "salesPage")
+    if (pageId === "salesPage") {
         loadCashierProducts();
+        setupPaymentMethodUi();
+    }
+
+    if (pageId === "paymentsPage")
+        renderPaymentsPage();
 
     if (pageId === "waiterOrderPage")
         loadWaiterProducts();
@@ -1354,18 +1535,17 @@ function openProfileModal() {
 
     document.getElementById("profileName").value = account.name || "";
     document.getElementById("profilePhone").value = account.phone || "";
+    document.getElementById("profileEmail").value = account.email || "";
     document.getElementById("profileUsername").value = account.username || "";
     document.getElementById("profileProvince").value = addressParts.province || "";
     document.getElementById("profileDistrict").value = addressParts.district || "";
     document.getElementById("profileSector").value = addressParts.sector || "";
     document.getElementById("profileCell").value = addressParts.cell || "";
     document.getElementById("profileVillage").value = addressParts.village || "";
-    document.getElementById("profilePassword").value = "";
-    document.getElementById("profilePasswordConfirm").value = "";
     document.getElementById("profileImage").value = "";
 
     const preview = document.getElementById("profileAccountPreview");
-    preview.src = account.image || "https://via.placeholder.com/120";
+    preview.src = safeImageSrc(account.image);
     document.getElementById("profileModal").classList.remove("hidden");
 }
 
@@ -1398,35 +1578,16 @@ document.getElementById("profileForm").addEventListener("submit", async function
     if (!currentUser)
         return;
 
-    const name = document.getElementById("profileName").value.trim();
     const phone = document.getElementById("profilePhone").value.trim();
-    const username = document.getElementById("profileUsername").value.trim();
-    const password = document.getElementById("profilePassword").value;
-    const passwordConfirm = document.getElementById("profilePasswordConfirm").value;
-    const normalizedUsername = username.toLowerCase();
-    const currentUsername = currentUser.username;
-    const usernameInUse = workers.some(worker =>
-        worker.username &&
-        worker.username.toLowerCase() === normalizedUsername &&
-        worker.username !== currentUsername
-    ) || defaultUsers.some(user =>
-        user.username &&
-        user.username.toLowerCase() === normalizedUsername &&
-        user.username !== currentUsername
-    );
+    const email = document.getElementById("profileEmail").value.trim();
 
-    if (!name || !phone || !username) {
-        alert("Please complete your name, phone number, and username.");
+    if (!phone) {
+        alert("Please enter your phone number.");
         return;
     }
 
-    if (usernameInUse) {
-        alert("Username already exists.");
-        return;
-    }
-
-    if (password || passwordConfirm) {
-        alert("Password changes must be completed by the IT System Manager.");
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        alert("Enter a valid email address or leave it empty.");
         return;
     }
 
@@ -1439,71 +1600,32 @@ document.getElementById("profileForm").addEventListener("submit", async function
     };
     const address = Object.values(addressParts).filter(Boolean).join(", ");
     const image = document.getElementById("profileImage").files[0];
-    let imageData = currentUser.image || "";
+    const submitButton = this.querySelector("button[type='submit']");
 
+    setButtonLoading(submitButton, true, "Saving…");
     try {
+        const body = { phone, email, address, addressParts };
         if (image)
-            imageData = await readFileAsDataUrl(image);
-
-        const worker = workers.find(item => item.username === currentUsername);
-        if (!worker) {
-            alert("Your account could not be found. Please sign in again.");
-            return;
-        }
+            body.image = await readFileAsDataUrl(image);
 
         const updatedAccount = await window.backendRequest("auth/profile", {
             method: "PUT",
-            body: {
-                name,
-                phone,
-                username,
-                address,
-                addressParts,
-                image: imageData
-            }
+            body
         });
 
-        if (worker && currentUsername !== username &&
-            Object.prototype.hasOwnProperty.call(cashierInventories, currentUsername)) {
-            cashierInventories[username] = cashierInventories[currentUsername];
-            delete cashierInventories[currentUsername];
-        }
-        if (currentUsername !== username) {
-            sales.forEach(sale => {
-                if (sale.cashierUsername === currentUsername)
-                    sale.cashierUsername = username;
-            });
-            stockRequests.forEach(request => {
-                if (request.requestedByUsername === currentUsername)
-                    request.requestedByUsername = username;
-            });
-            businessReports.forEach(report => {
-                if (report.submittedByUsername === currentUsername)
-                    report.submittedByUsername = username;
-            });
-        }
-
-        Object.assign(worker, updatedAccount.user);
-
-        const oldSecurityKey = loginSecurityKey(currentUser.role, currentUsername);
-        const newSecurityKey = loginSecurityKey(currentUser.role, username);
-        if (oldSecurityKey !== newSecurityKey && loginSecurity[oldSecurityKey]) {
-            loginSecurity[newSecurityKey] = loginSecurity[oldSecurityKey];
-            delete loginSecurity[oldSecurityKey];
-            localStorage.setItem("bar_login_security", JSON.stringify(loginSecurity));
-        }
-
+        const worker = workers.find(item => item.username === currentUser.username);
+        if (worker)
+            Object.assign(worker, updatedAccount.user);
         currentUser = updatedAccount.user;
         localStorage.setItem("bar_current_user", JSON.stringify(currentUser));
-        saveAllData();
-        document.getElementById("sidebarUserName").textContent = name;
-        document.getElementById("topUsername").textContent = name;
-        document.getElementById("sidebarProfileImage").src = imageData || "https://via.placeholder.com/85";
+        document.getElementById("sidebarProfileImage").src = safeImageSrc(currentUser.image);
         updateDashboardWelcome();
         closeProfileModal();
-        alert("Your profile was updated successfully.");
+        showToast("Your profile was updated.");
     } catch (error) {
         alert(error.message || "The profile could not be updated. Please try again.");
+    } finally {
+        setButtonLoading(submitButton, false);
     }
 });
 
@@ -1558,7 +1680,7 @@ function closeWorkerModal() {
     document
         .getElementById("profilePreview")
         .src =
-        "https://via.placeholder.com/120";
+        AVATAR_PLACEHOLDER;
 
 }
 
@@ -1703,6 +1825,7 @@ document
             const address = Object.values(addressParts).filter(Boolean).join(", ");
             const name = document.getElementById("workerName").value.trim();
             const phone = document.getElementById("workerPhone").value.trim();
+            const email = document.getElementById("workerEmail").value.trim();
             const username = document.getElementById("workerUsername").value.trim();
             const fatherName = document.getElementById("workerFatherName").value.trim();
             const fatherPhone = document.getElementById("workerFatherPhone").value.trim();
@@ -1742,6 +1865,7 @@ document
                     capitalContractName: capitalContract ? capitalContract.name : "",
                     name,
                     phone,
+                    email,
                     fatherName,
                     fatherPhone,
                     motherName,
@@ -1821,7 +1945,7 @@ function openWorkerDetailModal(worker) {
 
     content.innerHTML = `
         <div class="worker-detail-header">
-            <img src="${worker.image || "https://via.placeholder.com/120"}" alt="${safe(worker.name)} photo">
+            <img src="${safe(safeImageSrc(worker.image))}" alt="${safe(worker.name)} photo">
             <div>
                 <h3>${safe(worker.name)}</h3>
                 <span class="role-label">${safe(worker.role)}</span>
@@ -1843,8 +1967,8 @@ function openWorkerDetailModal(worker) {
             <p><b>Village:</b> ${safe(worker.addressParts?.village || "-")}</p>
             <p><b>Username:</b> ${displayUsername ? safe(worker.username || "-") : "Hidden for owner privacy"}</p>
             <p><b>Password:</b> ${displayUsername ? "********" : "Hidden for owner privacy"}</p>
-            <p><b>National ID:</b> ${worker.nationalId ? `<a href="${worker.nationalId}" target="_blank" rel="noreferrer">View PDF</a>` : "No PDF uploaded"}</p>
-            <p><b>Capital Contract:</b> ${worker.capitalContract ? `<a href="${worker.capitalContract}" target="_blank" rel="noreferrer">View PDF</a>` : "No PDF uploaded"}</p>
+            <p><b>National ID:</b> ${safePdfHref(worker.nationalId) ? `<a href="#" data-pdf="${safe(worker.nationalId)}">View PDF</a>` : "No PDF uploaded"}</p>
+            <p><b>Capital Contract:</b> ${safePdfHref(worker.capitalContract) ? `<a href="#" data-pdf="${safe(worker.capitalContract)}">View PDF</a>` : "No PDF uploaded"}</p>
         </div>
     `;
 
@@ -1896,7 +2020,7 @@ function renderWorkers() {
         card.innerHTML = `
 
             <img
-                src="${worker.image || "https://via.placeholder.com/120"}"
+                src="${safe(safeImageSrc(worker.image))}"
                 alt="Worker"
             >
 
@@ -3017,7 +3141,7 @@ function renderStock() {
             </td>
 
             <td>
-                ${product.quantity}
+                ${safe(product.quantity)}
             </td>
 
             <td>
@@ -3028,10 +3152,10 @@ function renderStock() {
 
             <td>
                 <div class="inventory-actions">
-                    <button class="action-button increase" onclick="increaseStock(${product.id})">+ Add</button>
-                    <button class="action-button decrease" onclick="decreaseStock(${product.id})">- Remove</button>
-                    <button class="action-button edit" onclick="editProduct(${product.id})">Edit</button>
-                    <button class="action-button remove" onclick="removeProduct(${product.id})">Delete</button>
+                    <button class="action-button increase" onclick="increaseStock(${jsArg(product.id)})">+ Add</button>
+                    <button class="action-button decrease" onclick="decreaseStock(${jsArg(product.id)})">- Remove</button>
+                    <button class="action-button edit" onclick="editProduct(${jsArg(product.id)})">Edit</button>
+                    <button class="action-button remove" onclick="removeProduct(${jsArg(product.id)})">Delete</button>
                 </div>
             </td>
 
@@ -3128,7 +3252,7 @@ function renderOwnerStock() {
             </td>
 
             <td>
-                ${product.quantity}
+                ${safe(product.quantity)}
             </td>
 
             <td>
@@ -3557,7 +3681,7 @@ function renderStockStatus() {
             <p>
                 Quantity:
                 <b>
-                    ${product.quantity}
+                    ${safe(product.quantity)}
                 </b>
             </p>
 
@@ -3966,7 +4090,7 @@ function renderCart() {
 
                     <br>
 
-                    ${item.quantity}
+                    ${safe(item.quantity)}
                     ×
                     ${money(item.price)}
 
@@ -3983,7 +4107,7 @@ function renderCart() {
 
                     <button
                         class="cart-remove"
-                        onclick="removeCartItem(${index})"
+                        onclick="removeCartItem(${jsArg(index)})"
                     >
                         Remove
                     </button>
@@ -4093,176 +4217,560 @@ function calculateChange() {
 
 
 /* =========================================================
-   COMPLETE SALE
+   COMPLETE SALE (cash or mobile money through pawaPay)
 ========================================================= */
 
-function completeSale() {
+function getSelectedPaymentMethod() {
+    const selected = document.querySelector("input[name='paymentMethod']:checked");
+    return selected ? selected.value : "CASH";
+}
+
+function setupPaymentMethodUi() {
+    const payments = window.appConfig?.payments || {};
+    const option = document.getElementById("mobileMoneyOption");
+    const providerSelect = document.getElementById("momoProvider");
+    if (!option || !providerSelect)
+        return;
+
+    option.classList.toggle("hidden", !payments.enabled);
+    document.getElementById("momoTestBadge")?.classList.toggle("hidden", !payments.testMode);
+    if (!payments.enabled) {
+        document.querySelector("input[name='paymentMethod'][value='CASH']").checked = true;
+    }
+    if (providerSelect.options.length <= 1) {
+        (payments.providers || []).forEach(provider => {
+            const item = document.createElement("option");
+            item.value = provider.code;
+            item.textContent = provider.label;
+            providerSelect.appendChild(item);
+        });
+    }
+    updatePaymentMethodFields();
+}
+
+function updatePaymentMethodFields() {
+    const isMobileMoney = getSelectedPaymentMethod() === "MOBILE_MONEY";
+    document.getElementById("cashPaymentFields")?.classList.toggle("hidden", isMobileMoney);
+    document.getElementById("mobileMoneyFields")?.classList.toggle("hidden", !isMobileMoney);
+    const button = document.getElementById("completeSaleButton");
+    if (button)
+        button.textContent = isMobileMoney ? "REQUEST MOBILE MONEY PAYMENT" : "COMPLETE SALE";
+}
+
+async function completeSale() {
 
     if (!currentUser || !salesInventoryRoles.includes(currentUser.role))
         return;
 
     if (cart.length === 0) {
-
-        alert(
-            "Please add products to the sale."
-        );
-
+        alert("Please add products to the sale.");
         return;
-
     }
 
+    if (!cartIsAvailable())
+        return;
+
+    const total = getCartTotal();
+    const customerPhone = document.getElementById("customerPhone").value.trim();
+    const button = document.getElementById("completeSaleButton");
+
+    if (getSelectedPaymentMethod() === "MOBILE_MONEY") {
+        const phone = document.getElementById("momoPhone").value.trim() || customerPhone;
+        const provider = document.getElementById("momoProvider").value;
+        if (!/^\+?[0-9 ]{9,16}$/.test(phone)) {
+            alert("Enter the customer’s mobile-money number, for example 0788123456.");
+            document.getElementById("momoPhone").focus();
+            return;
+        }
+        if (!Number.isInteger(total) || total < 1) {
+            alert("Mobile-money payments must be a whole amount.");
+            return;
+        }
+
+        setButtonLoading(button, true, "Waiting for payment…");
+        try {
+            const payment = await collectMobileMoney(total, phone, provider);
+            if (!payment)
+                return;
+            if (!cartIsAvailable()) {
+                alert("The payment was received, but stock changed while waiting. Ask the Business Owner to reconcile payment " +
+                    String(payment.depositId).slice(0, 8).toUpperCase() + ".");
+                return;
+            }
+            await recordSale({
+                paymentMethod: "MOBILE_MONEY",
+                paymentReference: payment.depositId,
+                paymentProvider: payment.providerLabel,
+                paid: total,
+                customerPhone: customerPhone || phone
+            });
+        } finally {
+            setButtonLoading(button, false);
+            updatePaymentMethodFields();
+        }
+        return;
+    }
+
+    const paid = Number(document.getElementById("amountPaid").value);
+    if (!Number.isFinite(paid) || paid < total) {
+        alert("Amount paid is not enough.");
+        return;
+    }
+
+    setButtonLoading(button, true, "Saving sale…");
+    try {
+        await recordSale({ paymentMethod: "CASH", paid, customerPhone });
+    } finally {
+        setButtonLoading(button, false);
+        updatePaymentMethodFields();
+    }
+}
+
+function cartIsAvailable() {
     const cashierInventory = getCashierInventory();
     const unavailableItem = cart.find(item => {
         const product = cashierInventory.find(stockItem => stockItem.id === item.productId);
         return !product || product.quantity < item.quantity;
     });
-
     if (unavailableItem) {
         alert(`Not enough personal stock for ${unavailableItem.name}.`);
-        return;
+        return false;
     }
+    return true;
+}
 
-
-    const total =
-        getCartTotal();
-
-
-    const paid =
-        Number(
-            document
-                .getElementById(
-                    "amountPaid"
-                )
-                .value
-        );
-
-
-    if (
-        !Number.isFinite(paid) ||
-        paid < total
-    ) {
-
-        alert(
-            "Amount paid is not enough."
-        );
-
-        return;
-
-    }
-
-
-    const customerPhone =
-        document
-            .getElementById(
-                "customerPhone"
-            )
-            .value.trim();
-
-
-    /*
-       Reduce stock
-    */
+async function recordSale(payment) {
+    const cashierInventory = getCashierInventory();
+    const total = getCartTotal();
+    const previousQuantities = new Map();
 
     cart.forEach(item => {
-
-        const product =
-            cashierInventory.find(
-                p =>
-                    p.id ===
-                    item.productId
-            );
-
-
+        const product = cashierInventory.find(p => p.id === item.productId);
         if (product) {
-
-            product.quantity -=
-                item.quantity;
-
+            if (!previousQuantities.has(product))
+                previousQuantities.set(product, product.quantity);
+            product.quantity -= item.quantity;
         }
-
     });
 
-
     const sale = {
-
-        id:
-            Date.now(),
-
-        cashier:
-            currentUser.name,
-
-        cashierUsername:
-            currentUser.username,
-
-        customerPhone:
-            customerPhone,
-
-        items:
-            JSON.parse(
-                JSON.stringify(cart)
-            ),
-
-        total:
-            total,
-
-        paid:
-            paid,
-
-        change:
-            paid - total,
-
-        date:
-            new Date().toLocaleString(),
-
-        dateKey:
-            todayKey()
-
+        id: Date.now(),
+        cashier: currentUser.name,
+        cashierUsername: currentUser.username,
+        customerPhone: payment.customerPhone,
+        items: JSON.parse(JSON.stringify(cart)),
+        total,
+        paid: payment.paid,
+        change: payment.paid - total,
+        paymentMethod: payment.paymentMethod,
+        date: new Date().toLocaleString(),
+        dateKey: todayKey()
     };
-
+    if (payment.paymentReference) {
+        sale.paymentReference = payment.paymentReference;
+        sale.paymentProvider = payment.paymentProvider;
+    }
 
     sales.push(sale);
-
+    const activityCount = activityLog.length;
     logActivity(
         "SALE_COMPLETED",
-        `${currentUser.name} completed a sale of ${money(sale.total)}`
+        `${currentUser.name} completed a ${payment.paymentMethod === "MOBILE_MONEY" ? "mobile-money" : "cash"} sale of ${money(sale.total)}`
     );
 
-    saveAllData();
-
+    const saved = await saveAllData();
+    if (!saved) {
+        // The server refused the sale: undo the local changes so screens stay accurate.
+        previousQuantities.forEach((quantity, product) => {
+            product.quantity = quantity;
+        });
+        sales.splice(sales.indexOf(sale), 1);
+        activityLog.splice(activityCount);
+        refreshStockPages();
+        return false;
+    }
 
     cart = [];
-
-
-    document
-        .getElementById(
-            "amountPaid"
-        )
-        .value = "";
-
-
-    document
-        .getElementById(
-            "customerPhone"
-        )
-        .value = "";
-
-
+    document.getElementById("amountPaid").value = "";
+    document.getElementById("customerPhone").value = "";
+    document.getElementById("momoPhone").value = "";
     renderCart();
-
-
     refreshStockPages();
-
 
     if (!ownProductShopRoles.includes(currentUser.role)) {
         generateReceipt(sale);
         showPage("receiptPage");
     }
 
+    showToast(payment.paymentMethod === "MOBILE_MONEY"
+        ? "Mobile-money payment received. Sale completed."
+        : "Sale completed successfully.");
+    return true;
+}
 
-    alert(
-        "Sale completed successfully."
+/* ---------- Mobile-money payment dialog ---------- */
+
+function setPaymentDialog(state, title, message) {
+    const icon = document.getElementById("paymentStatusIcon");
+    icon.dataset.state = state;
+    icon.textContent = state === "success" ? "✓" : state === "error" ? "!" : "";
+    document.getElementById("paymentModalTitle").textContent = title;
+    document.getElementById("paymentModalMessage").textContent = message;
+    const finished = state === "success" || state === "error";
+    document.getElementById("paymentCancelButton").classList.toggle("hidden", finished);
+    document.getElementById("paymentDoneButton").classList.toggle("hidden", !finished);
+}
+
+function collectMobileMoney(amount, phone, provider) {
+    const modal = document.getElementById("paymentModal");
+    const checkButton = document.getElementById("paymentCheckButton");
+    const cancelButton = document.getElementById("paymentCancelButton");
+    const doneButton = document.getElementById("paymentDoneButton");
+
+    document.getElementById("paymentSummaryAmount").textContent = money(amount);
+    document.getElementById("paymentSummaryPhone").textContent = phone;
+    document.getElementById("paymentSummaryProvider").textContent =
+        document.getElementById("momoProvider").selectedOptions[0]?.textContent || "Detect automatically";
+    checkButton.classList.add("hidden");
+    setPaymentDialog("waiting", "Sending payment request…", "Connecting to the mobile-money provider.");
+    modal.classList.remove("hidden");
+
+    return new Promise(resolve => {
+        let depositId = "";
+        let stopped = false;
+        let timer = null;
+        const startedAt = Date.now();
+
+        const finish = result => {
+            stopped = true;
+            clearTimeout(timer);
+            checkButton.onclick = cancelButton.onclick = doneButton.onclick = null;
+            modal.classList.add("hidden");
+            resolve(result);
+        };
+
+        const showResult = payment => {
+            if (payment.status === "COMPLETED") {
+                stopped = true;
+                setPaymentDialog("success", "Payment received", `${money(payment.amount)} was paid from ${payment.phone} (${payment.providerLabel}).`);
+                doneButton.textContent = "Complete sale";
+                doneButton.onclick = () => finish(payment);
+                doneButton.focus();
+                return true;
+            }
+            if (payment.status === "FAILED") {
+                stopped = true;
+                setPaymentDialog("error", "Payment not completed", payment.failureMessage || "The payment failed.");
+                doneButton.textContent = "Close";
+                doneButton.onclick = () => finish(null);
+                doneButton.focus();
+                return true;
+            }
+            return false;
+        };
+
+        const poll = async () => {
+            if (stopped)
+                return;
+            try {
+                const result = await window.backendRequest(`payments/deposits/${encodeURIComponent(depositId)}`);
+                if (showResult(result.payment))
+                    return;
+            } catch (error) {
+                console.error("Payment status check failed:", error);
+            }
+            if (Date.now() - startedAt > 3 * 60 * 1000) {
+                setPaymentDialog("waiting", "Still waiting for the customer",
+                    "The customer has not approved yet. Ask them to check their phone, then check again. If they approve later, the payment appears under Mobile Money.");
+                checkButton.classList.remove("hidden");
+                return;
+            }
+            timer = setTimeout(poll, 4000);
+        };
+
+        checkButton.onclick = () => {
+            checkButton.classList.add("hidden");
+            setPaymentDialog("waiting", "Checking payment…", "Asking the provider for the latest status.");
+            poll();
+        };
+        cancelButton.onclick = () => {
+            if (depositId && !confirm("Stop waiting? If the customer approves later, the money is still received and appears under Mobile Money, but this sale will not be recorded."))
+                return;
+            finish(null);
+        };
+
+        window.backendRequest("payments/deposits", {
+            method: "POST",
+            body: { amount, phone, provider }
+        }).then(result => {
+            depositId = result.payment.depositId;
+            if (showResult(result.payment))
+                return;
+            setPaymentDialog("waiting", "Waiting for customer approval",
+                `Ask the customer to approve ${money(amount)} on their phone (${result.payment.phone}) with their mobile-money PIN.`);
+            timer = setTimeout(poll, 4000);
+        }).catch(error => {
+            setPaymentDialog("error", "Payment could not start", error.message);
+            doneButton.textContent = "Close";
+            doneButton.onclick = () => finish(null);
+        });
+    });
+}
+
+/* ---------- Mobile-money payments page ---------- */
+
+let paymentsCache = [];
+
+async function renderPaymentsPage() {
+    const table = document.getElementById("paymentsTable");
+    const summary = document.getElementById("paymentsSummary");
+    if (!table)
+        return;
+    table.innerHTML = '<tr><td colspan="8" class="table-state">Loading payments…</td></tr>';
+    try {
+        const result = await window.backendRequest("payments");
+        paymentsCache = result.payments || [];
+        filterPaymentsTable();
+        const completed = paymentsCache.filter(payment => payment.status === "COMPLETED");
+        summary.textContent = completed.length
+            ? `${completed.length} received · ${money(completed.reduce((sum, payment) => sum + payment.amount, 0))} in total`
+            : "";
+    } catch (error) {
+        table.innerHTML = `<tr><td colspan="8" class="table-state error">${safe(error.message)} <button type="button" class="action-button" onclick="renderPaymentsPage()">Retry</button></td></tr>`;
+    }
+}
+
+function filterPaymentsTable() {
+    const table = document.getElementById("paymentsTable");
+    const status = document.getElementById("paymentsStatusFilter").value;
+    const search = document.getElementById("paymentsSearch").value.trim().toLowerCase();
+    const statusLabels = {
+        COMPLETED: "Received",
+        FAILED: "Failed",
+        PROCESSING: "Waiting for customer",
+        PENDING: "Checking"
+    };
+    const rows = paymentsCache.filter(payment =>
+        (!status || payment.status === status) &&
+        (!search || [payment.cashier, payment.phone, payment.depositId, payment.providerLabel]
+            .some(value => String(value || "").toLowerCase().includes(search)))
     );
 
+    if (!rows.length) {
+        table.innerHTML = `<tr><td colspan="8" class="table-state">${paymentsCache.length ? "No payments match your filters." : "No mobile-money payments yet."}</td></tr>`;
+        return;
+    }
+
+    table.innerHTML = rows.map(payment => `
+        <tr>
+            <td>${safe(new Date(String(payment.createdAt).replace(" ", "T")).toLocaleString())}</td>
+            <td>${safe(payment.cashier)}</td>
+            <td>${safe(payment.phone)}</td>
+            <td>${safe(payment.providerLabel)}</td>
+            <td>${money(payment.amount)}</td>
+            <td><span class="payment-status ${safe(String(payment.status).toLowerCase())}">${safe(statusLabels[payment.status] || payment.status)}</span>
+                ${payment.failureMessage ? `<small class="payment-failure">${safe(payment.failureMessage)}</small>` : ""}</td>
+            <td>${payment.saleId ? "Linked to sale" : payment.status === "COMPLETED" ? '<span class="payment-unlinked">Not linked — reconcile</span>' : "—"}</td>
+            <td><code>${safe(String(payment.depositId).slice(0, 8).toUpperCase())}</code></td>
+        </tr>
+    `).join("");
+}
+
+/* =========================================================
+   TOASTS
+========================================================= */
+
+function showToast(message, type = "success") {
+    let region = document.getElementById("toastRegion");
+    if (!region) {
+        region = document.createElement("div");
+        region.id = "toastRegion";
+        region.className = "toast-region";
+        region.setAttribute("aria-live", "polite");
+        document.body.appendChild(region);
+    }
+    const toast = document.createElement("div");
+    toast.className = `toast ${type}`;
+    toast.textContent = message;
+    region.appendChild(toast);
+    setTimeout(() => {
+        toast.classList.add("leaving");
+        toast.addEventListener("animationend", () => toast.remove(), { once: true });
+        setTimeout(() => toast.remove(), 600);
+    }, 3800);
+}
+
+/* =========================================================
+   SECURITY: TWO-STEP VERIFICATION
+========================================================= */
+
+let securityModalRequired = false;
+
+function openSecurityModal(options = {}) {
+    securityModalRequired = Boolean(options.required);
+    const modal = document.getElementById("securityModal");
+    document.getElementById("securityRequiredNotice").classList.toggle("hidden", !securityModalRequired);
+    document.getElementById("securityCloseButton").classList.toggle("hidden", securityModalRequired);
+    document.getElementById("securityTestSection").classList.toggle("hidden", currentUser?.role !== "IT" || securityModalRequired);
+    resetSecuritySetup();
+    renderSecurityStatus();
+    modal.classList.remove("hidden");
+}
+
+function closeSecurityModal() {
+    if (securityModalRequired)
+        return;
+    document.getElementById("securityModal").classList.add("hidden");
+    resetSecuritySetup();
+}
+
+function renderSecurityStatus() {
+    const method = currentUser?.twoFactorMethod || "none";
+    const labels = {
+        none: "Off",
+        totp: "On — authenticator app",
+        sms: "On — SMS code",
+        email: "On — email code"
+    };
+    const status = document.getElementById("securityStatus");
+    status.textContent = labels[method] || "Off";
+    status.className = `security-status ${method === "none" ? "off" : "on"}`;
+    document.getElementById("securityDisableButton").classList.toggle("hidden", method === "none");
+
+    const available = window.appConfig?.twoFactor || { totp: true };
+    document.querySelectorAll("[data-2fa-method]").forEach(button => {
+        const option = button.dataset["2faMethod"];
+        const enabled = available[option] !== false;
+        button.disabled = !enabled;
+        button.title = enabled ? "" : "Not configured on this server";
+        button.classList.toggle("current", option === method);
+    });
+}
+
+function resetSecuritySetup() {
+    document.getElementById("securitySetupStep").classList.add("hidden");
+    document.getElementById("securityChooseStep").classList.remove("hidden");
+    document.getElementById("securityPassword").value = "";
+    document.getElementById("securityCode").value = "";
+    document.getElementById("securityTotpDetails").classList.add("hidden");
+    showSecurityMessage("");
+}
+
+function showSecurityMessage(message, type = "error") {
+    const element = document.getElementById("securityMessage");
+    element.textContent = message || "";
+    element.className = `form-message ${type}`;
+    element.classList.toggle("hidden", !message);
+}
+
+async function startTwoFactorSetup(method) {
+    const password = document.getElementById("securityPassword").value;
+    if (!password) {
+        showSecurityMessage("Enter your current password first.");
+        document.getElementById("securityPassword").focus();
+        return;
+    }
+    const button = document.querySelector(`[data-2fa-method="${method}"]`);
+    setButtonLoading(button, true, "Starting…");
+    try {
+        const result = await window.backendRequest("auth/2fa/setup", {
+            method: "POST",
+            body: { method, password }
+        });
+        document.getElementById("securityChooseStep").classList.add("hidden");
+        document.getElementById("securitySetupStep").classList.remove("hidden");
+        const totp = method === "totp";
+        document.getElementById("securityTotpDetails").classList.toggle("hidden", !totp);
+        if (totp) {
+            document.getElementById("securityTotpSecret").textContent = result.secret;
+            const link = document.getElementById("securityTotpLink");
+            link.href = result.otpauthUri;
+            document.getElementById("securitySetupHint").textContent =
+                "Add this key to Google Authenticator, Microsoft Authenticator or Authy (choose “Enter a setup key”, time-based), then enter the 6-digit code it shows.";
+        } else {
+            document.getElementById("securitySetupHint").textContent =
+                `We sent a 6-digit code to ${result.destination}. Enter it below to turn on ${method === "sms" ? "SMS" : "email"} codes.`;
+        }
+        showSecurityMessage("");
+        document.getElementById("securityCode").focus();
+    } catch (error) {
+        showSecurityMessage(error.message);
+    } finally {
+        setButtonLoading(button, false);
+        renderSecurityStatus();
+    }
+}
+
+async function confirmTwoFactorSetup(event) {
+    event?.preventDefault();
+    const code = document.getElementById("securityCode").value.replace(/\s+/g, "");
+    if (!/^[0-9]{6}$/.test(code)) {
+        showSecurityMessage("Enter the 6-digit code.");
+        return;
+    }
+    const button = document.getElementById("securityConfirmButton");
+    setButtonLoading(button, true, "Verifying…");
+    try {
+        const result = await window.backendRequest("auth/2fa/enable", {
+            method: "POST",
+            body: { code }
+        });
+        currentUser = Object.assign(currentUser || {}, result.user);
+        resetSecuritySetup();
+        renderSecurityStatus();
+        if (securityModalRequired) {
+            securityModalRequired = false;
+            document.getElementById("securityModal").classList.add("hidden");
+            await finishSignIn({ user: currentUser, config: window.appConfig });
+        }
+        showToast("Two-step verification is on.");
+    } catch (error) {
+        showSecurityMessage(error.message);
+    } finally {
+        setButtonLoading(button, false);
+    }
+}
+
+async function disableTwoFactor() {
+    const password = document.getElementById("securityPassword").value;
+    if (!password) {
+        showSecurityMessage("Enter your current password to turn off two-step verification.");
+        document.getElementById("securityPassword").focus();
+        return;
+    }
+    if (!confirm("Turn off two-step verification? Your account will be protected by your password only."))
+        return;
+    try {
+        const result = await window.backendRequest("auth/2fa/disable", {
+            method: "POST",
+            body: { password }
+        });
+        currentUser = Object.assign(currentUser, result.user);
+        resetSecuritySetup();
+        renderSecurityStatus();
+        showToast("Two-step verification is off.", "warning");
+    } catch (error) {
+        showSecurityMessage(error.message);
+    }
+}
+
+async function sendTestNotification(channel) {
+    const input = document.getElementById(channel === "sms" ? "securityTestPhone" : "securityTestEmail");
+    const to = input.value.trim();
+    if (!to) {
+        input.focus();
+        return;
+    }
+    const button = document.getElementById(channel === "sms" ? "securityTestSmsButton" : "securityTestEmailButton");
+    setButtonLoading(button, true, "Sending…");
+    try {
+        await window.backendRequest("notifications/test", { method: "POST", body: { channel, to } });
+        showToast(`Test ${channel === "sms" ? "SMS" : "email"} sent to ${to}.`);
+    } catch (error) {
+        showToast(error.message, "error");
+    } finally {
+        setButtonLoading(button, false);
+    }
 }
 
 let waiterCart = [];
@@ -4333,8 +4841,8 @@ function renderWaiterCart() {
     const element = document.getElementById("waiterCart");
     if (!element) return;
     element.innerHTML = waiterCart.length ? waiterCart.map((item, index) =>
-        `<div class="cart-item"><div><b>${safe(item.name)}</b><br>${item.quantity} × ${money(item.price)}</div>
-        <div><b>${money(item.price * item.quantity)}</b><br><button type="button" class="cart-remove" onclick="removeWaiterCartItem(${index})">Remove</button></div></div>`
+        `<div class="cart-item"><div><b>${safe(item.name)}</b><br>${safe(item.quantity)} × ${money(item.price)}</div>
+        <div><b>${money(item.price * item.quantity)}</b><br><button type="button" class="cart-remove" onclick="removeWaiterCartItem(${jsArg(index)})">Remove</button></div></div>`
     ).join("") : "<p>No products selected.</p>";
     document.getElementById("waiterOrderTotal").textContent = money(waiterCart.reduce((sum, item) => sum + item.price * item.quantity, 0));
 }
@@ -4402,7 +4910,7 @@ function renderWaiterOrders() {
     if (!element || !currentUser) return;
     const orders = purchaseOrders.filter(order => order.waiterUsername === currentUser.username);
     element.innerHTML = `<table><thead><tr><th>Date</th><th>Client</th><th>Table</th><th>Total</th><th>Status</th><th>Action</th></tr></thead><tbody>${
-        orders.length ? orders.map(order => `<tr><td>${safe(order.date)}</td><td>${safe(order.customerName)}</td><td>${safe(order.tableNumber || "—")}</td><td>${money(order.total)}</td><td><span class="status ${order.status === "APPROVED" ? "approved" : "pending"}">${order.status}</span></td><td><button type="button" class="action-button edit" onclick="printPurchaseOrder(${order.id})">Print Bon</button></td></tr>`).join("") :
+        orders.length ? orders.map(order => `<tr><td>${safe(order.date)}</td><td>${safe(order.customerName)}</td><td>${safe(order.tableNumber || "—")}</td><td>${money(order.total)}</td><td><span class="status ${order.status === "APPROVED" ? "approved" : "pending"}">${safe(order.status)}</span></td><td><button type="button" class="action-button edit" onclick="printPurchaseOrder(${jsArg(order.id)})">Print Bon</button></td></tr>`).join("") :
         '<tr><td colspan="6">No purchase orders yet.</td></tr>'}</tbody></table>`;
 }
 
@@ -4410,7 +4918,7 @@ function renderCashierOrders() {
     const element = document.getElementById("cashierOrdersTable");
     if (!element) return;
     element.innerHTML = `<table><thead><tr><th>Date</th><th>Waiter</th><th>Client</th><th>Items</th><th>Total</th><th>Status</th><th>Payment</th></tr></thead><tbody>${
-        purchaseOrders.length ? purchaseOrders.map(order => `<tr><td>${safe(order.date)}</td><td>${safe(order.waiter)}</td><td>${safe(order.customerName)}</td><td>${order.items.map(item => `${safe(item.name)} × ${item.quantity}`).join("<br>")}</td><td>${money(order.total)}</td><td><span class="status ${order.status === "APPROVED" ? "approved" : "pending"}">${order.status}</span></td><td>${order.status === "APPROVED" ? `Paid ${money(order.paid)}` : `<input id="orderPaid-${order.id}" type="number" min="${order.total}" placeholder="Amount paid"><button type="button" class="action-button increase" onclick="approvePurchaseOrder(${order.id})">Approve</button>`}</td></tr>`).join("") :
+        purchaseOrders.length ? purchaseOrders.map(order => `<tr><td>${safe(order.date)}</td><td>${safe(order.waiter)}</td><td>${safe(order.customerName)}</td><td>${order.items.map(item => `${safe(item.name)} × ${safe(item.quantity)}`).join("<br>")}</td><td>${money(order.total)}</td><td><span class="status ${order.status === "APPROVED" ? "approved" : "pending"}">${safe(order.status)}</span></td><td>${order.status === "APPROVED" ? `Paid ${money(order.paid)}` : `<input id="orderPaid-${safe(order.id)}" type="number" min="${safe(order.total)}" placeholder="Amount paid"><button type="button" class="action-button increase" onclick="approvePurchaseOrder(${jsArg(order.id)})">Approve</button>`}</td></tr>`).join("") :
         '<tr><td colspan="7">No waiter orders.</td></tr>'}</tbody></table>`;
 }
 
@@ -4581,6 +5089,19 @@ function generateReceipt(sale) {
         .textContent =
         sale.isPurchaseOrder && !sale.paid ? "—" : money(sale.change);
 
+    const receiptMethod = document.getElementById("receiptPaymentMethod");
+    if (receiptMethod) {
+        receiptMethod.textContent = sale.paymentMethod === "MOBILE_MONEY"
+            ? `Mobile Money${sale.paymentProvider ? ` (${sale.paymentProvider})` : ""}`
+            : sale.isPurchaseOrder && !sale.paid ? "—" : "Cash";
+    }
+    const receiptReference = document.getElementById("receiptPaymentReferenceRow");
+    if (receiptReference) {
+        receiptReference.classList.toggle("hidden", !sale.paymentReference);
+        document.getElementById("receiptPaymentReference").textContent =
+            sale.paymentReference ? String(sale.paymentReference).slice(0, 8).toUpperCase() : "";
+    }
+
 
     const items =
         document.getElementById(
@@ -4607,7 +5128,7 @@ function generateReceipt(sale) {
 
             <span>
                 ${safe(item.name)}
-                × ${item.quantity}
+                × ${safe(item.quantity)}
             </span>
 
             <strong>
@@ -4789,12 +5310,16 @@ async function resetUserPassword(username) {
         return;
     }
 
+    const resetTwoFactor = confirm(
+        `Also turn off two-step verification for ${username}?\n\nChoose OK only if they lost access to their phone, authenticator app, or email.`
+    );
+
     try {
         await window.backendRequest("users/reset-password", {
             method: "POST",
-            body: { username, password }
+            body: { username, password, resetTwoFactor }
         });
-        alert(`Password for ${username} was reset and the account was unlocked.`);
+        alert(`Password for ${username} was reset${resetTwoFactor ? " and two-step verification was turned off" : ""}. They were notified by SMS/email when configured.`);
         renderUsers();
     } catch (error) {
         alert(error.message);
@@ -4907,10 +5432,10 @@ async function renderPendingUserApprovals() {
                     ).join("")}
                 </select>
             </td>
-            <td><button type="button" class="action-button" onclick="openPendingRegistrationDetails(${request.id})">Review details</button></td>
+            <td><button type="button" class="action-button" onclick="openPendingRegistrationDetails(${jsArg(request.id)})">Review details</button></td>
             <td>
                 <button type="button" class="action-button increase" onclick="approvePendingUserApproval(${Number(request.id)}, document.getElementById('pendingRegistrationRole-${Number(request.id)}').value)">Approve</button>
-                <button type="button" class="action-button remove" onclick="rejectPendingUserApproval(${request.id})">Reject</button>
+                <button type="button" class="action-button remove" onclick="rejectPendingUserApproval(${jsArg(request.id)})">Reject</button>
             </td>
         </tr>
     `).join("");
@@ -4931,13 +5456,13 @@ function openPendingRegistrationDetails(id) {
         return;
 
     const addressParts = request.addressParts || {};
-    const nationalIdLink = request.nationalId
-        ? `<a href="${safe(request.nationalId)}" target="_blank" rel="noreferrer">${safe(request.nationalIdName || "View PDF")}</a>`
+    const nationalIdLink = safePdfHref(request.nationalId)
+        ? `<a href="#" data-pdf="${safe(request.nationalId)}">${safe(request.nationalIdName || "View PDF")}</a>`
         : "No PDF uploaded";
 
     content.innerHTML = `
         <div class="worker-detail-header">
-            <img src="${safe(request.image || "https://via.placeholder.com/120")}" alt="${safe(request.name)} photo">
+            <img src="${safe(safeImageSrc(request.image))}" alt="${safe(request.name)} photo">
             <div>
                 <h3>${safe(request.name)}</h3>
                 <span class="role-label">Role assigned by IT during approval</span>
@@ -6398,7 +6923,7 @@ function addStartupCapitalProduct(savedProduct = {}) {
     getAvailableStartupCapitalProducts().forEach(product => {
         const option = document.createElement("option");
         option.value = product.id;
-        option.textContent = `${product.name} — ${product.quantity} available`;
+        option.textContent = `${product.name} — ${safe(product.quantity)} available`;
         productSelect.appendChild(option);
     });
     productSelect.addEventListener("change", () => updateStartupCapitalProductRow(row));
@@ -7378,7 +7903,7 @@ function renderMyStockRequests() {
                 <tr>
                     <td>${safe(request.dateTime)}</td>
                     <td>${safe(request.productName)}</td>
-                    <td>${request.quantity}</td>
+                    <td>${safe(request.quantity)}</td>
                     <td>${money(request.totalAmount)}</td>
                     <td>${safe(request.status)}</td>
                     <td>${safe(request.approvedBy || "-")}</td>
@@ -7402,7 +7927,7 @@ function renderMyStockRequests() {
         div.className = "status-card";
         div.innerHTML = `
             <h3>${safe(request.productName)}</h3>
-            <p>Quantity: <b>${request.quantity}</b></p>
+            <p>Quantity: <b>${safe(request.quantity)}</b></p>
             <p>Total to pay: <b>${money(request.totalAmount)}</b></p>
             <p>Requested: ${safe(request.dateTime)}</p>
             <span class="${request.status === "APPROVED" ? "status-available" : request.status === "REJECTED" ? "status-empty" : ""}">${safe(request.status)}</span>
@@ -7442,7 +7967,7 @@ function renderCashierStock() {
                 </td>
                 <td>${safe(product.category || "-")}</td>
                 <td>${product.priceSet === false ? (product.proposedPrice ? `${money(product.proposedPrice)} (pending)` : "NOT SET") : money(product.price)}</td>
-                <td>${product.quantity}</td>
+                <td>${safe(product.quantity)}</td>
                 <td class="${product.quantity > 0 ? "available" : "out-stock"}">
                     ${product.quantity > 0 ? "AVAILABLE" : "OUT OF STOCK"}
                 </td>
@@ -7581,7 +8106,7 @@ function renderCashierDailyActivity() {
             ? dailySales.map(sale => `
                 <tr>
                     <td>${safe(sale.date)}</td>
-                    <td>${sale.items.map(item => `${safe(item.name)} x ${item.quantity}`).join(", ")}</td>
+                    <td>${sale.items.map(item => `${safe(item.name)} x ${safe(item.quantity)}`).join(", ")}</td>
                     <td>${money(sale.total)}</td>
                     <td>${money(sale.paid)}</td>
                     <td>${money(sale.change)}</td>
@@ -7596,7 +8121,7 @@ function renderCashierDailyActivity() {
                 <tr>
                     <td>${safe(request.dateTime)}</td>
                     <td>${safe(request.productName)}</td>
-                    <td>${request.quantity}</td>
+                    <td>${safe(request.quantity)}</td>
                     <td>${money(request.totalAmount)}</td>
                     <td>${safe(request.status)}</td>
                     <td>${safe(request.approvedBy || "-")}</td>
@@ -7638,12 +8163,12 @@ function renderStockRequestRows(table, requests) {
             <td>${safe(request.requestedBy)}</td>
 
             <td>
-                <button class="action-button edit" onclick="viewStockRequestDetails(${request.id})">
+                <button class="action-button edit" onclick="viewStockRequestDetails(${jsArg(request.id)})">
                     ${safe(request.productName)}
                 </button>
             </td>
 
-            <td>${request.quantity}</td>
+            <td>${safe(request.quantity)}</td>
 
             <td>${money(request.totalAmount)}</td>
 
@@ -7657,8 +8182,8 @@ function renderStockRequestRows(table, requests) {
             <td>
                 ${request.status === "PENDING"
                 ? `
-                        <button class="action-button increase" onclick="approveStockRequest(${JSON.stringify(request.id)})">Approve</button>
-                        <button class="action-button remove" onclick="rejectStockRequest(${JSON.stringify(request.id)})">Reject</button>
+                        <button class="action-button increase" onclick="approveStockRequest(${jsArg(request.id)})">Approve</button>
+                        <button class="action-button remove" onclick="rejectStockRequest(${jsArg(request.id)})">Reject</button>
                     `
                 : "-"
             }
@@ -7775,8 +8300,8 @@ function approveStockRequest(id) {
     }
 
     const confirmation = product.priceSet === false
-        ? `Accept the proposed price of ${money(approvedPrice)} and transfer ${request.quantity} x ${product.name} to ${request.requestedBy}'s stock?`
-        : `Approve and transfer ${request.quantity} x ${product.name} to ${request.requestedBy}'s stock?`;
+        ? `Accept the proposed price of ${money(approvedPrice)} and transfer ${safe(request.quantity)} x ${product.name} to ${request.requestedBy}'s stock?`
+        : `Approve and transfer ${safe(request.quantity)} x ${product.name} to ${request.requestedBy}'s stock?`;
 
     if (!confirm(confirmation))
         return;
@@ -8659,7 +9184,7 @@ function renderDailyActivities() {
                 <td>${safe(request.productName || "-")}</td>
                 <td>${Number(request.quantity) || 0}</td>
                 <td>${money(request.totalAmount || 0)}</td>
-                <td><span class="status ${String(request.status || "PENDING").toLowerCase()}">${safe(request.status || "PENDING")}</span></td>
+                <td><span class="status ${safe(String(request.status || "PENDING").toLowerCase())}">${safe(request.status || "PENDING")}</span></td>
                 <td>${safe(request.approvedBy || "-")}</td>
             </tr>
         `).join("")
@@ -8704,8 +9229,11 @@ window.addEventListener(
     async function () {
         try {
             const session = await window.backendRequest("auth/me");
+            window.appConfig = session.config || window.appConfig;
             currentUser = session.user || null;
-            if (currentUser) {
+            if (currentUser && currentUser.twoFactorSetupRequired) {
+                openSecurityModal({ required: true });
+            } else if (currentUser) {
                 const state = await window.backendRequest("state");
                 window.backendHydrateApp(state);
                 localStorage.setItem("bar_current_user", JSON.stringify(currentUser));
@@ -8725,9 +9253,16 @@ window.addEventListener(
 );
 
 
-// Inactivity logout timeout - 3 minutes
-const INACTIVITY_TIMEOUT = 3 * 60 * 1000;
-const SESSION_WARNING_DURATION = 2 * 60 * 1000;
+// Inactivity logout timeout comes from the server (SESSION_IDLE_MINUTES); 15 minutes by default.
+// The client signs out slightly before the server does so the warning is always accurate.
+let INACTIVITY_TIMEOUT = 15 * 60 * 1000;
+let SESSION_WARNING_DURATION = 2 * 60 * 1000;
+
+function applySessionConfig() {
+    const seconds = Number(window.appConfig?.sessionIdleSeconds) || 900;
+    INACTIVITY_TIMEOUT = Math.max(60, seconds - 10) * 1000;
+    SESSION_WARNING_DURATION = Math.min(2 * 60 * 1000, Math.floor(INACTIVITY_TIMEOUT / 2));
+}
 const SESSION_LAST_ACTIVITY_KEY = "bar_session_last_activity";
 let inactivityTimer;
 let sessionWarningTimer;
@@ -8838,6 +9373,8 @@ function setupInactivityTimeout() {
 
     if (!currentUser)
         return;
+
+    applySessionConfig();
 
     window.addEventListener("mousemove", resetInactivityTimer);
     window.addEventListener("keydown", resetInactivityTimer);
