@@ -141,6 +141,10 @@
     window.backendRequest = request;
     window.backendHydrateApp = hydrateApp;
     window.backendSaveState = function (state) {
+        // Signed out (for example on the sign-in screen): the server would refuse
+        // the save, so skip it instead of showing a "could not be saved" error.
+        if (!currentUser)
+            return Promise.resolve({ ok: true, skipped: true });
         const writableKeys = writableKeysByRole[currentUser ? currentUser.role : ""] || [];
         const allowedState = Object.fromEntries(
             Object.entries(state).filter(([key]) => writableKeys.includes(key))
