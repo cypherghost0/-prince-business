@@ -33,7 +33,7 @@ document.addEventListener("click", event => {
     event.preventDefault();
     const dataUrl = safePdfHref(link.dataset.pdf);
     if (!dataUrl) {
-        alert("This PDF file is not available.");
+        showToast("This PDF file is not available.", "error");
         return;
     }
     const binary = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
@@ -534,7 +534,7 @@ document.getElementById("registrationImage").addEventListener("change", function
     if (!image)
         return;
     if (image.type !== "image/jpeg" || image.size > 1_200_000) {
-        alert("Choose a JPG/JPEG profile photo no larger than 1.2 MB.");
+        showToast("Choose a JPG/JPEG profile photo no larger than 1.2 MB.", "error");
         event.target.value = "";
         return;
     }
@@ -543,7 +543,7 @@ document.getElementById("registrationImage").addEventListener("change", function
         .then(data => {
             document.getElementById("registrationImagePreview").src = data;
         })
-        .catch(error => alert(error.message));
+        .catch(error => showToast(error.message, "error"));
 });
 
 document.getElementById("registrationForm").addEventListener("submit", async function (event) {
@@ -554,22 +554,22 @@ document.getElementById("registrationForm").addEventListener("submit", async fun
     const nationalId = document.getElementById("registrationNationalId").files[0];
 
     if (!image || image.type !== "image/jpeg" || image.size > 1_200_000) {
-        alert("Choose a JPG/JPEG profile photo no larger than 1.2 MB.");
+        showToast("Choose a JPG/JPEG profile photo no larger than 1.2 MB.", "error");
         return;
     }
     if (!nationalId ||
         (nationalId.type !== "application/pdf" || nationalId.size > 1_500_000)) {
-        alert("Choose a valid National ID PDF no larger than 1.5 MB.");
+        showToast("Choose a valid National ID PDF no larger than 1.5 MB.", "error");
         return;
     }
     const password = document.getElementById("registrationPassword").value;
     const passwordConfirm = document.getElementById("registrationPasswordConfirm").value;
     if (!isStrongPassword(password)) {
-        alert("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.");
+        showToast("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.", "error");
         return;
     }
     if (password !== passwordConfirm) {
-        alert("Passwords do not match.");
+        showToast("Passwords do not match.", "error");
         return;
     }
 
@@ -599,7 +599,7 @@ document.getElementById("registrationForm").addEventListener("submit", async fun
     if (!profile.name || !profile.phone || !profile.fatherName || !profile.fatherPhone ||
         !profile.motherName || !profile.motherPhone || !profile.username ||
         Object.values(addressParts).some(part => !part)) {
-        alert("Please complete all required fields.");
+        showToast("Please complete all required fields.", "error");
         return;
     }
 
@@ -618,9 +618,9 @@ document.getElementById("registrationForm").addEventListener("submit", async fun
             body: { profile, password }
         });
         closeRegistrationModal();
-        alert("Your account request was sent to IT for approval.");
+        showToast("Your account request was sent to IT for approval.", "success");
     } catch (error) {
-        alert(error.message || "The account request could not be submitted.");
+        showToast(error.message || "The account request could not be submitted.", "error");
     } finally {
         submitButton.disabled = false;
     }
@@ -673,9 +673,9 @@ document.getElementById("forgotPasswordForm").addEventListener("submit", async f
             body: { username }
         });
         closeForgotPasswordModal();
-        alert("If the username belongs to an active account, a password-reset request has been sent to IT for review.");
+        showToast("If the username belongs to an active account, a password-reset request has been sent to IT for review.", "success");
     } catch (error) {
-        alert(error.message || "The password-reset request could not be submitted.");
+        showToast(error.message || "The password-reset request could not be submitted.", "error");
     } finally {
         submitButton.disabled = false;
     }
@@ -1240,7 +1240,7 @@ function showPage(pageId) {
         return;
 
     if (pageId === "settingsPage" && (!currentUser || currentUser.role !== "IT")) {
-        alert("Only the IT System Manager can edit business and receipt settings.");
+        showToast("Only the IT System Manager can edit business and receipt settings.", "error");
         return;
     }
 
@@ -1588,7 +1588,7 @@ document.getElementById("profileImage").addEventListener("change", function () {
         return;
 
     if (file.type !== "image/jpeg") {
-        alert("Only JPG/JPEG images are allowed.");
+        showToast("Only JPG/JPEG images are allowed.", "error");
         this.value = "";
         return;
     }
@@ -1610,12 +1610,12 @@ document.getElementById("profileForm").addEventListener("submit", async function
     const email = document.getElementById("profileEmail").value.trim();
 
     if (!phone) {
-        alert("Please enter your phone number.");
+        showToast("Please enter your phone number.", "error");
         return;
     }
 
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        alert("Enter a valid email address or leave it empty.");
+        showToast("Enter a valid email address or leave it empty.", "error");
         return;
     }
 
@@ -1651,7 +1651,7 @@ document.getElementById("profileForm").addEventListener("submit", async function
         closeProfileModal();
         showToast("Your profile was updated.");
     } catch (error) {
-        alert(error.message || "The profile could not be updated. Please try again.");
+        showToast(error.message || "The profile could not be updated. Please try again.", "error");
     } finally {
         setButtonLoading(submitButton, false);
     }
@@ -1664,7 +1664,7 @@ document.getElementById("profileForm").addEventListener("submit", async function
 
 function openWorkerModal() {
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can create user accounts.");
+        showToast("Only the IT System Manager can create user accounts.", "error");
         return;
     }
 
@@ -1737,9 +1737,8 @@ document
 
             if (!allowed.includes(file.type)) {
 
-                alert(
-                    "Only JPG/JPEG images are allowed."
-                );
+                showToast(
+                    "Only JPG/JPEG images are allowed.", "error");
 
                 event.target.value = "";
 
@@ -1783,7 +1782,7 @@ document
             event.preventDefault();
 
             if (!currentUser || currentUser.role !== "IT") {
-                alert("Only the IT System Manager can create user accounts.");
+                showToast("Only the IT System Manager can create user accounts.", "error");
                 return;
             }
 
@@ -1794,39 +1793,39 @@ document
             const businessOwner = role === "BUSINESS OWNER";
             const capitalContractRequired = role !== "IT" && role !== "BUSINESS OWNER";
             if (!image) {
-                alert("Profile image is required.");
+                showToast("Profile image is required.", "error");
                 return;
             }
 
             if (image.type !== "image/jpeg") {
-                alert("Only JPG/JPEG images are allowed.");
+                showToast("Only JPG/JPEG images are allowed.", "error");
                 return;
             }
 
             if (!businessOwner && !nationalId) {
-                alert("National ID PDF is required.");
+                showToast("National ID PDF is required.", "error");
                 return;
             }
 
             if (nationalId && nationalId.type !== "application/pdf") {
-                alert("Only PDF files are allowed for the national ID.");
+                showToast("Only PDF files are allowed for the national ID.", "error");
                 return;
             }
 
             if (capitalContractRequired && !capitalContract) {
-                alert("Capital contract PDF is required.");
+                showToast("Capital contract PDF is required.", "error");
                 return;
             }
 
             if (capitalContract && capitalContract.type !== "application/pdf") {
-                alert("Only PDF files are allowed for the capital contract.");
+                showToast("Only PDF files are allowed for the capital contract.", "error");
                 return;
             }
 
             if (image.size > 1200000 ||
                 (nationalId && nationalId.size > 1500000) ||
                 (capitalContract && capitalContract.size > 1500000)) {
-                alert("Profile images must be at most 1.2 MB and PDF documents at most 1.5 MB each.");
+                showToast("Profile images must be at most 1.2 MB and PDF documents at most 1.5 MB each.", "error");
                 return;
             }
 
@@ -1834,12 +1833,12 @@ document
             const passwordConfirm = document.getElementById("workerPasswordConfirm").value;
 
             if (!isStrongPassword(password)) {
-                alert("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.");
+                showToast("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.", "error");
                 return;
             }
 
             if (password !== passwordConfirm) {
-                alert("Passwords do not match.");
+                showToast("Passwords do not match.", "error");
                 return;
             }
 
@@ -1863,7 +1862,7 @@ document
 
             if (!name || !phone || !address || !username || !role ||
                 !fatherName || !fatherPhone || !motherName || !motherPhone || !gender) {
-                alert("Please complete all required fields.");
+                showToast("Please complete all required fields.", "error");
                 return;
             }
 
@@ -1873,7 +1872,7 @@ document
                 defaultUsers.some(user => user.username && user.username.toLowerCase() === normalizedUsername);
 
             if (exists) {
-                alert("Username already exists.");
+                showToast("Username already exists.", "error");
                 return;
             }
 
@@ -1915,9 +1914,9 @@ document
                 renderWorkers();
                 renderUsers();
                 updateDashboard();
-                alert("User account created successfully.");
+                showToast("User account created successfully.", "success");
             } catch (error) {
-                alert(error.message || "The profile files could not be read. Please try again.");
+                showToast(error.message || "The profile files could not be read. Please try again.", "error");
             }
         }
     );
@@ -2124,7 +2123,7 @@ async function deleteWorker(id) {
         return;
 
     if (isProtectedAccount(worker)) {
-        alert("Business Owner and IT accounts cannot be deleted.");
+        showToast("Business Owner and IT accounts cannot be deleted.", "error");
         return;
     }
 
@@ -2136,7 +2135,7 @@ async function deleteWorker(id) {
             method: "DELETE"
         });
     } catch (error) {
-        alert(error.message);
+        showToast(error.message, "error");
         return;
     }
 
@@ -2394,17 +2393,17 @@ document
         );
 
         if (!name || !Number.isFinite(price) || price <= 0 || !Number.isInteger(quantity) || quantity < 0) {
-            alert("Enter a product name, a selling price greater than zero, and a whole-number quantity of zero or more.");
+            showToast("Enter a product name, a selling price greater than zero, and a whole-number quantity of zero or more.", "error");
             return;
         }
 
         if (!centralProduct || isCashierOrJibuRegisteredProduct(centralProduct)) {
-            alert("Select a valid central stock product that is not registered by a Cashier or JIBU account.");
+            showToast("Select a valid central stock product that is not registered by a Cashier or JIBU account.", "error");
             return;
         }
 
         if (duplicate) {
-            alert("You already have a product with this name in your own stock.");
+            showToast("You already have a product with this name in your own stock.", "error");
             return;
         }
 
@@ -2473,7 +2472,7 @@ document
         }
 
         if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-            alert("Choose an image no larger than 1 MB.");
+            showToast("Choose an image no larger than 1 MB.", "error");
             this.value = "";
             preview.removeAttribute("src");
             preview.classList.add("hidden");
@@ -2500,17 +2499,17 @@ document
         const quantity = Number(document.getElementById("jibuProductQuantity").value);
 
         if (!file || !file.type.startsWith("image/") || file.size > 1024 * 1024) {
-            alert("Choose a product image no larger than 1 MB.");
+            showToast("Choose a product image no larger than 1 MB.", "error");
             return;
         }
 
         if (!name || !Number.isFinite(proposedPrice) || proposedPrice <= 0 || !Number.isInteger(quantity) || quantity <= 0) {
-            alert("Enter a product name, a valid proposed price, and a whole-number quantity greater than zero.");
+            showToast("Enter a product name, a valid proposed price, and a whole-number quantity greater than zero.", "error");
             return;
         }
 
         if (products.some(product => product.name.toLowerCase() === name.toLowerCase())) {
-            alert("A product with this name already exists. Request stock for the existing product instead.");
+            showToast("A product with this name already exists. Request stock for the existing product instead.", "error");
             return;
         }
 
@@ -2563,7 +2562,7 @@ document
             renderOwnerStock();
             renderStockStatus();
             updateDashboard();
-            alert("Product registered. Stock will be added to your inventory only after Stock Manager approval.");
+            showToast("Product registered. Stock will be added to your inventory only after Stock Manager approval.", "success");
         };
         reader.readAsDataURL(file);
     });
@@ -2599,12 +2598,12 @@ document
             .value
             .trim();
         if (!name) {
-            alert("Enter a product name.");
+            showToast("Enter a product name.", "error");
             return;
         }
 
         if (products.some(product => product.name.toLowerCase() === name.toLowerCase())) {
-            alert("A product with this name already exists.");
+            showToast("A product with this name already exists.", "error");
             return;
         }
 
@@ -2650,7 +2649,7 @@ document
             event.preventDefault();
 
             if (!currentUser || currentUser.role !== "STOCK") {
-                alert("Only the Stock Manager can create products or set their prices.");
+                showToast("Only the Stock Manager can create products or set their prices.", "error");
                 return;
             }
 
@@ -2720,9 +2719,8 @@ document
             updateDashboard();
 
 
-            alert(
-                "Product added successfully."
-            );
+            showToast(
+                "Product added successfully.", "success");
 
         }
     );
@@ -2905,31 +2903,31 @@ function updateStockProfitCalculator() {
 
 async function submitStockProfitReport() {
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can submit product profit reports.");
+        showToast("Only the Stock Manager can submit product profit reports.", "error");
         return;
     }
 
     const lines = document.getElementById("profitProductLines");
     const rows = lines ? Array.from(lines.querySelectorAll(".profit-product-line")) : [];
     if (!rows.length) {
-        alert("Add at least one product before submitting the report.");
+        showToast("Add at least one product before submitting the report.", "error");
         return;
     }
 
     const receipt = document.getElementById("profitPurchaseReceipt").files[0];
     if (!receipt) {
-        alert("Upload the purchased product receipt PDF before submitting.");
+        showToast("Upload the purchased product receipt PDF before submitting.", "error");
         return;
     }
     if (receipt.type !== "application/pdf") {
-        alert("The purchased product receipt must be a PDF file.");
+        showToast("The purchased product receipt must be a PDF file.", "error");
         return;
     }
 
     const items = [];
     const selectedIds = rows.map(row => row.querySelector(".profit-product-select").value).filter(Boolean);
     if (new Set(selectedIds).size !== selectedIds.length) {
-        alert("Each product can only be included once in a report.");
+        showToast("Each product can only be included once in a report.", "error");
         return;
     }
 
@@ -2944,7 +2942,7 @@ async function submitStockProfitReport() {
         if (!product || !Number.isInteger(quantity) || quantity <= 0 ||
             purchaseInput === "" || !Number.isFinite(purchaseUnit) || purchaseUnit < 0 ||
             !Number.isFinite(saleUnit) || saleUnit <= 0) {
-            alert("Select a priced product, enter a valid purchase quantity, and provide its purchase cost.");
+            showToast("Select a priced product, enter a valid purchase quantity, and provide its purchase cost.", "error");
             return;
         }
 
@@ -2966,7 +2964,7 @@ async function submitStockProfitReport() {
     try {
         receiptData = await readFileAsDataUrl(receipt);
     } catch (error) {
-        alert(error.message || "The purchase receipt could not be read.");
+        showToast(error.message || "The purchase receipt could not be read.", "error");
         return;
     }
 
@@ -2990,7 +2988,7 @@ async function submitStockProfitReport() {
 
     document.getElementById("profitPurchaseReceipt").value = "";
     updateStockProfitCalculator();
-    alert("Product profit report and purchase receipt submitted to the Business Owner.");
+    showToast("Product profit report and purchase receipt submitted to the Business Owner.", "success");
 }
 
 function renderStockProfitReports() {
@@ -3316,7 +3314,7 @@ function renderOwnerStock() {
 function exportOwnerStockToExcel() {
 
     if (!currentUser || currentUser.role !== "OWNER") {
-        alert("Only the Business Owner can export the stock report.");
+        showToast("Only the Business Owner can export the stock report.", "error");
         return;
     }
 
@@ -3337,7 +3335,7 @@ function exportOwnerStockToExcel() {
 function exportStockManagerInventoryToExcel() {
 
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can export the inventory report.");
+        showToast("Only the Stock Manager can export the inventory report.", "error");
         return;
     }
 
@@ -3349,7 +3347,7 @@ function exportStockManagerInventoryToExcel() {
 function exportCashierInventoryToExcel() {
 
     if (!currentUser || currentUser.role !== "CASHIER") {
-        alert("Only the Cashier can export this inventory report.");
+        showToast("Only the Cashier can export this inventory report.", "error");
         return;
     }
 
@@ -3509,9 +3507,8 @@ function decreaseStock(id) {
 
     if (amount > product.quantity) {
 
-        alert(
-            "You cannot remove more than available stock."
-        );
+        showToast(
+            "You cannot remove more than available stock.", "error");
 
         return;
 
@@ -3534,7 +3531,7 @@ function decreaseStock(id) {
 function editProduct(id) {
 
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can change product prices.");
+        showToast("Only the Stock Manager can change product prices.", "error");
         return;
     }
 
@@ -3573,9 +3570,8 @@ function editProduct(id) {
         newPrice < 0
     ) {
 
-        alert(
-            "Invalid price."
-        );
+        showToast(
+            "Invalid price.", "error");
 
         return;
 
@@ -3629,7 +3625,7 @@ function removeProduct(id) {
 function removeAllProducts() {
 
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can remove all products.");
+        showToast("Only the Stock Manager can remove all products.", "error");
         return;
     }
 
@@ -3643,7 +3639,7 @@ function removeAllProducts() {
     cashierInventories = {};
     saveAllData();
     refreshStockPages();
-    alert("All saved products have been deleted.");
+    showToast("All saved products have been deleted.", "success");
 
 }
 
@@ -3976,9 +3972,8 @@ function addProductToSale() {
 
     if (!id) {
 
-        alert(
-            "Please select a product."
-        );
+        showToast(
+            "Please select a product.", "error");
 
         return;
 
@@ -4000,9 +3995,8 @@ function addProductToSale() {
         quantity > product.quantity
     ) {
 
-        alert(
-            "Invalid quantity."
-        );
+        showToast(
+            "Invalid quantity.", "error");
 
         return;
 
@@ -4023,9 +4017,8 @@ function addProductToSale() {
             product.quantity
         ) {
 
-            alert(
-                "Not enough stock."
-            );
+            showToast(
+                "Not enough stock.", "error");
 
             return;
 
@@ -4291,7 +4284,7 @@ async function completeSale() {
         return;
 
     if (cart.length === 0) {
-        alert("Please add products to the sale.");
+        showToast("Please add products to the sale.", "error");
         return;
     }
 
@@ -4306,12 +4299,12 @@ async function completeSale() {
         const phone = document.getElementById("momoPhone").value.trim() || customerPhone;
         const provider = document.getElementById("momoProvider").value;
         if (!/^\+?[0-9 ]{9,16}$/.test(phone)) {
-            alert("Enter the customer’s mobile-money number, for example 0788123456.");
+            showToast("Enter the customer’s mobile-money number, for example 0788123456.", "error");
             document.getElementById("momoPhone").focus();
             return;
         }
         if (!Number.isInteger(total) || total < 1) {
-            alert("Mobile-money payments must be a whole amount.");
+            showToast("Mobile-money payments must be a whole amount.", "error");
             return;
         }
 
@@ -4321,8 +4314,8 @@ async function completeSale() {
             if (!payment)
                 return;
             if (!cartIsAvailable()) {
-                alert("The payment was received, but stock changed while waiting. Ask the Business Owner to reconcile payment " +
-                    String(payment.depositId).slice(0, 8).toUpperCase() + ".");
+                showToast("The payment was received, but stock changed while waiting. Ask the Business Owner to reconcile payment " +
+                    String(payment.depositId).slice(0, 8).toUpperCase() + ".", "warning");
                 return;
             }
             await recordSale({
@@ -4341,7 +4334,7 @@ async function completeSale() {
 
     const paid = Number(document.getElementById("amountPaid").value);
     if (!Number.isFinite(paid) || paid < total) {
-        alert("Amount paid is not enough.");
+        showToast("Amount paid is not enough.", "error");
         return;
     }
 
@@ -4361,7 +4354,7 @@ function cartIsAvailable() {
         return !product || product.quantity < item.quantity;
     });
     if (unavailableItem) {
-        alert(`Not enough personal stock for ${unavailableItem.name}.`);
+        showToast(`Not enough personal stock for ${unavailableItem.name}.`, "error");
         return false;
     }
     return true;
@@ -4608,24 +4601,53 @@ function filterPaymentsTable() {
    TOASTS
 ========================================================= */
 
+const MAX_TOASTS = 4;
+
 function showToast(message, type = "success") {
     let region = document.getElementById("toastRegion");
     if (!region) {
         region = document.createElement("div");
         region.id = "toastRegion";
         region.className = "toast-region";
-        region.setAttribute("aria-live", "polite");
         document.body.appendChild(region);
+    }
+    const text = String(message ?? "");
+    // Show the same message once, even if it is triggered repeatedly.
+    for (const existing of region.querySelectorAll(".toast:not(.leaving)")) {
+        if (existing.dataset.message === text && existing.classList.contains(type))
+            existing.remove();
     }
     const toast = document.createElement("div");
     toast.className = `toast ${type}`;
-    toast.textContent = message;
-    region.appendChild(toast);
-    setTimeout(() => {
+    toast.dataset.message = text;
+    toast.textContent = text;
+    // Errors and warnings interrupt screen readers; confirmations wait their turn.
+    toast.setAttribute("role", type === "success" ? "status" : "alert");
+    toast.title = "Click to dismiss";
+
+    const dismiss = () => {
+        if (toast.classList.contains("leaving"))
+            return;
+        clearTimeout(timer);
         toast.classList.add("leaving");
         toast.addEventListener("animationend", () => toast.remove(), { once: true });
         setTimeout(() => toast.remove(), 600);
-    }, 3800);
+    };
+    toast.addEventListener("click", dismiss);
+
+    region.appendChild(toast);
+    const visible = region.querySelectorAll(".toast:not(.leaving)");
+    for (let i = 0; i < visible.length - MAX_TOASTS; i++)
+        visible[i].remove();
+
+    // Long messages and problems stay up longer so they can be read.
+    const base = type === "success" ? 3800 : 6000;
+    let timer = setTimeout(dismiss, Math.min(12000, base + text.length * 40));
+    toast.addEventListener("mouseenter", () => clearTimeout(timer));
+    toast.addEventListener("mouseleave", () => {
+        clearTimeout(timer);
+        timer = setTimeout(dismiss, 2500);
+    });
 }
 
 /* =========================================================
@@ -4880,13 +4902,13 @@ function addProductToWaiterOrder() {
     const product = getWaiterAvailableProducts().find(item => String(item.id) === productId);
     const quantity = Number(document.getElementById("waiterQuantity").value);
     if (!product || !Number.isInteger(quantity) || quantity < 1 || quantity > Number(product.quantity)) {
-        alert("Select an available product and valid quantity.");
+        showToast("Select an available product and valid quantity.", "error");
         return;
     }
     const existing = waiterCart.find(item => String(item.productId) === String(product.id));
     if (existing) {
         if (existing.quantity + quantity > Number(product.quantity)) {
-            alert("Not enough stock available.");
+            showToast("Not enough stock available.", "error");
             return;
         }
         existing.quantity += quantity;
@@ -4904,7 +4926,7 @@ function removeWaiterCartItem(index) {
 function submitWaiterOrder() {
     if (!currentUser || currentUser.role !== "WAITER") return;
     if (!waiterCart.length) {
-        alert("Add at least one product to the order.");
+        showToast("Add at least one product to the order.", "error");
         return;
     }
     const order = {
@@ -4930,7 +4952,7 @@ function submitWaiterOrder() {
     renderWaiterCart();
     renderWaiterOrders();
     showPage("receiptPage");
-    alert("Purchase order sent to the cashier.");
+    showToast("Purchase order sent to the cashier.", "success");
 }
 
 function renderWaiterOrders() {
@@ -4956,7 +4978,7 @@ function approvePurchaseOrder(orderId) {
     if (!order || order.status === "APPROVED") return;
     const paid = Number(document.getElementById(`orderPaid-${orderId}`).value);
     if (!Number.isFinite(paid) || paid < order.total) {
-        alert("The cashier must record full payment before approving the order.");
+        showToast("The cashier must record full payment before approving the order.", "error");
         return;
     }
     const inventory = getCashierInventory();
@@ -4965,7 +4987,7 @@ function approvePurchaseOrder(orderId) {
         return !stockItem || Number(stockItem.quantity) < item.quantity;
     });
     if (unavailable) {
-        alert(`Not enough cashier stock for ${unavailable.name}.`);
+        showToast(`Not enough cashier stock for ${unavailable.name}.`, "error");
         return;
     }
     order.items.forEach(item => {
@@ -4998,7 +5020,7 @@ function approvePurchaseOrder(orderId) {
     generateReceipt(sales[sales.length - 1]);
     renderCashierOrders();
     refreshStockPages();
-    alert("Order paid and approved.");
+    showToast("Order paid and approved.", "success");
 }
 
 function printPurchaseOrder(orderId) {
@@ -5326,7 +5348,7 @@ async function resetUserPassword(username) {
     if (password === null)
         return;
     if (!isStrongPassword(password)) {
-        alert("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.");
+        showToast("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.", "error");
         return;
     }
 
@@ -5334,7 +5356,7 @@ async function resetUserPassword(username) {
     if (confirmation === null)
         return;
     if (password !== confirmation) {
-        alert("The passwords do not match.");
+        showToast("The passwords do not match.", "error");
         return;
     }
 
@@ -5347,10 +5369,10 @@ async function resetUserPassword(username) {
             method: "POST",
             body: { username, password, resetTwoFactor }
         });
-        alert(`Password for ${username} was reset${resetTwoFactor ? " and two-step verification was turned off" : ""}. They were notified by SMS/email when configured.`);
+        showToast(`Password for ${username} was reset${resetTwoFactor ? " and two-step verification was turned off" : ""}. They were notified by SMS/email when configured.`, "success");
         renderUsers();
     } catch (error) {
-        alert(error.message);
+        showToast(error.message, "error");
     }
 }
 
@@ -5414,7 +5436,7 @@ async function dismissPasswordResetRequest(requestId) {
         });
         renderPasswordResetRequests();
     } catch (error) {
-        alert(error.message);
+        showToast(error.message, "error");
     }
 }
 
@@ -5472,7 +5494,7 @@ async function renderPendingUserApprovals() {
 
 function openPendingRegistrationDetails(id) {
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can review pending registrations.");
+        showToast("Only the IT System Manager can review pending registrations.", "error");
         return;
     }
 
@@ -5523,7 +5545,7 @@ function closePendingRegistrationDetails() {
 async function approvePendingUserApproval(id, role) {
 
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can approve new user registrations.");
+        showToast("Only the IT System Manager can approve new user registrations.", "error");
         return;
     }
 
@@ -5531,7 +5553,7 @@ async function approvePendingUserApproval(id, role) {
     if (!request)
         return;
     if (!registrationAssignableRoles.includes(role)) {
-        alert("Select a role before approving this account.");
+        showToast("Select a role before approving this account.", "error");
         return;
     }
 
@@ -5543,9 +5565,9 @@ async function approvePendingUserApproval(id, role) {
         workers.push(result.user);
         saveAllData();
         renderUsers();
-        alert(`User ${request.name} has been approved and can now sign in.`);
+        showToast(`User ${request.name} has been approved and can now sign in.`, "success");
     } catch (error) {
-        alert(error.message);
+        showToast(error.message, "error");
     }
 
 }
@@ -5554,7 +5576,7 @@ async function approvePendingUserApproval(id, role) {
 async function rejectPendingUserApproval(id) {
 
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can manage pending registrations.");
+        showToast("Only the IT System Manager can manage pending registrations.", "error");
         return;
     }
 
@@ -5573,9 +5595,9 @@ async function rejectPendingUserApproval(id) {
         });
         pendingUserApprovals = pendingUserApprovals.filter(item => item.id !== id);
         renderUsers();
-        alert(`Registration for ${request.name} was rejected.`);
+        showToast(`Registration for ${request.name} was rejected.`, "success");
     } catch (error) {
-        alert(error.message || "The registration request could not be rejected.");
+        showToast(error.message || "The registration request could not be rejected.", "error");
     }
 
 }
@@ -5660,7 +5682,7 @@ function loadBusinessSettings() {
 async function loadBusinessLogo(event) {
 
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can change the receipt logo.");
+        showToast("Only the IT System Manager can change the receipt logo.", "error");
         event.target.value = "";
         return;
     }
@@ -5674,7 +5696,7 @@ async function loadBusinessLogo(event) {
 
 
     if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-        alert("Choose an image no larger than 1 MB.");
+        showToast("Choose an image no larger than 1 MB.", "error");
         event.target.value = "";
         return;
     }
@@ -5685,7 +5707,7 @@ async function loadBusinessLogo(event) {
         logoPreview.src = business.logo;
         logoPreview.classList.remove("hidden");
     } catch (error) {
-        alert(error.message || "The logo image could not be read. Please try again.");
+        showToast(error.message || "The logo image could not be read. Please try again.", "error");
         event.target.value = "";
     }
 
@@ -5695,7 +5717,7 @@ async function loadBusinessLogo(event) {
 function saveBusinessSettings() {
 
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can edit business and receipt settings.");
+        showToast("Only the IT System Manager can edit business and receipt settings.", "error");
         return;
     }
 
@@ -5728,9 +5750,8 @@ function saveBusinessSettings() {
     updateBusinessDisplay();
 
 
-    alert(
-        "Business settings saved."
-    );
+    showToast(
+        "Business settings saved.", "success");
 
 }
 
@@ -5990,7 +6011,7 @@ function renderStartupMaterialsManager() {
 function removeStartupMaterial(username, materialId) {
 
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can remove startup materials.");
+        showToast("Only the Stock Manager can remove startup materials.", "error");
         return;
     }
 
@@ -6054,7 +6075,7 @@ document.getElementById("startupMaterialEditImage").addEventListener("change", f
         return;
 
     if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-        alert("Choose an image no larger than 1 MB.");
+        showToast("Choose an image no larger than 1 MB.", "error");
         this.value = "";
         return;
     }
@@ -6068,7 +6089,7 @@ document.getElementById("startupMaterialEditForm").addEventListener("submit", fu
     event.preventDefault();
 
     if (!currentUser || currentUser.role !== "STOCK" || !editingStartupMaterial) {
-        alert("Only the Stock Manager can edit startup materials.");
+        showToast("Only the Stock Manager can edit startup materials.", "error");
         return;
     }
 
@@ -6079,14 +6100,14 @@ document.getElementById("startupMaterialEditForm").addEventListener("submit", fu
     const file = document.getElementById("startupMaterialEditImage").files[0];
 
     if (!owner || !material || !name) {
-        alert("Enter a material name.");
+        showToast("Enter a material name.", "error");
         return;
     }
 
     if (getJibuStartupMaterialList(username).some(item =>
         item.id !== materialId && item.name.toLowerCase() === name.toLowerCase()
     )) {
-        alert("Another material with this name already exists for this JIBU account.");
+        showToast("Another material with this name already exists for this JIBU account.", "error");
         return;
     }
 
@@ -6117,7 +6138,7 @@ document.getElementById("startupMaterialEditForm").addEventListener("submit", fu
     }
 
     if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-        alert("Choose an image no larger than 1 MB.");
+        showToast("Choose an image no larger than 1 MB.", "error");
         return;
     }
 
@@ -6138,7 +6159,7 @@ document.getElementById("startupMaterialImage").addEventListener("change", funct
     }
 
     if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-        alert("Choose an image no larger than 1 MB.");
+        showToast("Choose an image no larger than 1 MB.", "error");
         this.value = "";
         preview.removeAttribute("src");
         preview.classList.add("hidden");
@@ -6157,7 +6178,7 @@ document
         event.preventDefault();
 
         if (!currentUser || currentUser.role !== "STOCK") {
-            alert("Only the Stock Manager can add or change startup materials.");
+            showToast("Only the Stock Manager can add or change startup materials.", "error");
             return;
         }
 
@@ -6168,23 +6189,23 @@ document
         const file = document.getElementById("startupMaterialImage").files[0];
 
         if (!owner) {
-            alert("Select a JIBU or Cashier account first.");
+            showToast("Select a JIBU or Cashier account first.", "error");
             return;
         }
 
         if (!name || !Number.isInteger(quantity) || quantity < 0) {
-            alert("Enter a material name and a whole-number starting quantity of zero or more.");
+            showToast("Enter a material name and a whole-number starting quantity of zero or more.", "error");
             return;
         }
 
         if (file && (!file.type.startsWith("image/") || file.size > 1024 * 1024)) {
-            alert("Choose an image no larger than 1 MB.");
+            showToast("Choose an image no larger than 1 MB.", "error");
             return;
         }
 
         const materials = getJibuStartupMaterialList(username);
         if (materials.some(material => material.name.toLowerCase() === name.toLowerCase())) {
-            alert("This startup material already exists for the selected JIBU account.");
+            showToast("This startup material already exists for the selected JIBU account.", "error");
             return;
         }
 
@@ -6226,7 +6247,7 @@ document
 function applyStartupMaterialAdjustment(username, materialId, delta, reason) {
 
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can change startup material quantities.");
+        showToast("Only the Stock Manager can change startup material quantities.", "error");
         return;
     }
 
@@ -6237,17 +6258,17 @@ function applyStartupMaterialAdjustment(username, materialId, delta, reason) {
         return;
 
     if (!Number.isInteger(delta) || delta === 0) {
-        alert("Enter a non-zero whole-number quantity change.");
+        showToast("Enter a non-zero whole-number quantity change.", "error");
         return;
     }
 
     if ((reason === "RECEIVED" && delta < 0) || (["DAMAGED", "SOLD_USED"].includes(reason) && delta > 0)) {
-        alert("The quantity change direction does not match the selected reason.");
+        showToast("The quantity change direction does not match the selected reason.", "error");
         return;
     }
 
     if (material.quantity + delta < 0) {
-        alert(`This change would make stock negative. Current quantity: ${material.quantity}.`);
+        showToast(`This change would make stock negative. Current quantity: ${material.quantity}.`, "error");
         return;
     }
 
@@ -6795,14 +6816,14 @@ if (businessCapitalForm)
         event.preventDefault();
 
         if (!currentUser || currentUser.role !== "OWNER") {
-            alert("Only the Business Owner can assign startup capital.");
+            showToast("Only the Business Owner can assign startup capital.", "error");
             return;
         }
 
         const username = document.getElementById("capitalAccountSelect").value;
         const account = getCapitalEligibleAccounts().find(worker => worker.username === username);
         if (!account) {
-            alert("Select an eligible business account before assigning startup capital.");
+            showToast("Select an eligible business account before assigning startup capital.", "error");
             return;
         }
 
@@ -6818,7 +6839,7 @@ if (businessCapitalForm)
             const quantity = Number(quantityValue);
             const unitValue = Number(unitValueValue);
             if (!name || !Number.isInteger(quantity) || quantity <= 0 || !Number.isFinite(unitValue) || unitValue <= 0) {
-                alert("For each assigned product, enter a name, a whole-number quantity greater than zero, and a value per item greater than zero.");
+                showToast("For each assigned product, enter a name, a whole-number quantity greater than zero, and a value per item greater than zero.", "error");
                 return;
             }
 
@@ -6826,7 +6847,7 @@ if (businessCapitalForm)
         }
 
         if (!assignedProducts.length) {
-            alert("Add at least one startup product before assigning capital.");
+            showToast("Add at least one startup product before assigning capital.", "error");
             return;
         }
 
@@ -6842,7 +6863,7 @@ if (businessCapitalForm)
         logActivity("STARTUP_CAPITAL_ASSIGNED", `${currentUser.name} assigned startup products worth ${money(amount)} to ${account.name} (${account.role}).`);
         saveAllData();
         renderOwnerCapitalTable();
-        alert(`Startup capital for ${account.name} is now ${money(amount)}, calculated from the assigned products.`);
+        showToast(`Startup capital for ${account.name} is now ${money(amount)}, calculated from the assigned products.`, "success");
     });
 
 
@@ -7099,13 +7120,13 @@ document.getElementById("startupCapitalDepositMoney").addEventListener("input", 
 function saveStartupCapitalEvaluation(submitToOwner) {
 
     if (!currentUser || !["CASHIER", "STOCK", "JIBU", ...managedBusinessAccountRoles].includes(currentUser.role)) {
-        alert("Only an eligible assigned business account can save its self-evaluation.");
+        showToast("Only an eligible assigned business account can save its self-evaluation.", "error");
         return;
     }
 
     const assignment = businessCapitalAllocations[currentUser.username];
     if (submitToOwner && !assignment) {
-        alert("The Business Owner must assign startup capital before you can submit your evaluation.");
+        showToast("The Business Owner must assign startup capital before you can submit your evaluation.", "error");
         return;
     }
 
@@ -7115,7 +7136,7 @@ function saveStartupCapitalEvaluation(submitToOwner) {
     const depositMoney = Number(document.getElementById("startupCapitalDepositMoney").value);
 
     if (!Number.isFinite(cashAmount) || cashAmount < 0 || !Number.isFinite(mobileMoneyAvailable) || mobileMoneyAvailable < 0 || !Number.isFinite(unpaidLoans) || unpaidLoans < 0 || !Number.isFinite(depositMoney) || depositMoney < 0) {
-        alert("Enter valid zero-or-more amounts for cash, mobile money, unpaid loans, and deposit money.");
+        showToast("Enter valid zero-or-more amounts for cash, mobile money, unpaid loans, and deposit money.", "error");
         return;
     }
 
@@ -7131,12 +7152,12 @@ function saveStartupCapitalEvaluation(submitToOwner) {
         const product = getAvailableStartupCapitalProducts().find(item => item.id === productId);
 
         if (!product) {
-            alert("Select a product that is currently in stock. Out-of-stock products cannot be included.");
+            showToast("Select a product that is currently in stock. Out-of-stock products cannot be included.", "error");
             return;
         }
 
         if (!Number.isInteger(quantity) || quantity <= 0) {
-            alert(`Enter a whole-number quantity greater than zero for ${product.name}.`);
+            showToast(`Enter a whole-number quantity greater than zero for ${product.name}.`, "error");
             return;
         }
 
@@ -7158,7 +7179,7 @@ function saveStartupCapitalEvaluation(submitToOwner) {
             .find(product => product.id === entry.productId);
 
         if (!currentProduct || entry.quantity > Number(currentProduct.quantity)) {
-            alert(`${entry.name} has only ${Number(currentProduct?.quantity) || 0} available in stock; your evaluation counts ${entry.quantity}.`);
+            showToast(`${entry.name} has only ${Number(currentProduct?.quantity) || 0} available in stock; your evaluation counts ${entry.quantity}.`, "error");
             return;
         }
 
@@ -7222,7 +7243,7 @@ function saveStartupCapitalEvaluation(submitToOwner) {
         ? `Submitted to Business Owner ${updatedAt}`
         : `Draft saved ${updatedAt}`;
     updateStartupCapitalSummary();
-    alert(submitToOwner ? "Self-evaluation submitted to the Business Owner." : "Self-evaluation draft saved.");
+    showToast(submitToOwner ? "Self-evaluation submitted to the Business Owner." : "Self-evaluation draft saved.", "success");
 }
 
 
@@ -7468,7 +7489,7 @@ function saveAllData() {
 
     return window.backendSaveState(state).then(() => true).catch(error => {
         console.error("Could not save application data:", error);
-        alert(`Data could not be saved to the server. ${error.message}`);
+        showToast(`Data could not be saved to the server. ${error.message}`, "error");
         return false;
     });
 }
@@ -7515,7 +7536,7 @@ async function logout() {
         await window.backendRequest("auth/logout", { method: "POST", body: {} });
     } catch (error) {
         console.error("Server logout failed:", error);
-        alert(`Could not sign out from the server. ${error.message}`);
+        showToast(`Could not sign out from the server. ${error.message}`, "error");
         return;
     }
 
@@ -7813,19 +7834,19 @@ function submitStockRequest() {
         const selection = resolveStockRequestSelection(selectionId);
 
         if (!selection) {
-            alert("Select a valid product for every request line, or remove the empty line.");
+            showToast("Select a valid product for every request line, or remove the empty line.", "error");
             return;
         }
 
         const { catalogProduct: product, shopProduct } = selection;
 
         if (currentUser.role === "JIBU" && String(product.category || "").toUpperCase() !== "JIBU") {
-            alert("JIBU can only request products in the JIBU category.");
+            showToast("JIBU can only request products in the JIBU category.", "error");
             return;
         }
 
         if (!Number.isFinite(quantity) || quantity <= 0) {
-            alert(`Enter a valid quantity for ${product.name}.`);
+            showToast(`Enter a valid quantity for ${product.name}.`, "error");
             return;
         }
 
@@ -7834,7 +7855,7 @@ function submitStockRequest() {
             : product.price;
 
         if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
-            alert(`The Stock Manager must set a price for ${product.name} before you can request it.`);
+            showToast(`The Stock Manager must set a price for ${product.name} before you can request it.`, "error");
             return;
         }
 
@@ -7889,7 +7910,7 @@ function submitStockRequest() {
     });
 
     if (!requests.length) {
-        alert("Add at least one product to the request.");
+        showToast("Add at least one product to the request.", "error");
         return;
     }
 
@@ -7906,7 +7927,7 @@ function submitStockRequest() {
     const reviewer = ownerRoutedStockRequestRoles.includes(currentUser.role)
         ? "Business Owner"
         : "Stock Manager";
-    alert(`${requests.length} product request(s) sent to the ${reviewer}.`);
+    showToast(`${requests.length} product request(s) sent to the ${reviewer}.`, "success");
 }
 
 
@@ -8045,12 +8066,12 @@ function returnOwnShopStock(productId) {
     const businessProduct = products.find(item => item.id === productId);
 
     if (!personalProduct || !businessProduct) {
-        alert("The stock item could not be found in both inventories.");
+        showToast("The stock item could not be found in both inventories.", "error");
         return;
     }
 
     if (personalProduct.source && personalProduct.source.endsWith("_OWN")) {
-        alert("Products created in your own shop stock cannot be returned to the Stock Manager catalog.");
+        showToast("Products created in your own shop stock cannot be returned to the Stock Manager catalog.", "error");
         return;
     }
 
@@ -8086,7 +8107,7 @@ function removeFromCashierStock(productId) {
     const product = inventory[productIndex];
 
     if (!product) {
-        alert("The selected product could not be found in your stock. Refresh the page and try again.");
+        showToast("The selected product could not be found in your stock. Refresh the page and try again.", "error");
         return;
     }
 
@@ -8307,7 +8328,7 @@ function approveStockRequest(id) {
 
     if (!product) {
 
-        alert("This product no longer exists.");
+        showToast("This product no longer exists.", "error");
 
         return;
 
@@ -8318,12 +8339,12 @@ function approveStockRequest(id) {
         : product.price;
 
     if (!Number.isFinite(approvedPrice) || approvedPrice <= 0) {
-        alert("Set a valid product price before approving this stock request.");
+        showToast("Set a valid product price before approving this stock request.", "error");
         return;
     }
 
     if (product.quantity < request.quantity) {
-        alert(`Not enough manager stock. Available: ${product.quantity}.`);
+        showToast(`Not enough manager stock. Available: ${product.quantity}.`, "error");
         return;
     }
 
@@ -8667,7 +8688,7 @@ function updateAgencyBankBalance(bankId) {
 
     const balance = Number(value.trim());
     if (!value.trim() || !Number.isFinite(balance) || balance < 0) {
-        alert("Enter a valid bank balance of zero or more.");
+        showToast("Enter a valid bank balance of zero or more.", "error");
         return;
     }
 
@@ -8689,7 +8710,7 @@ document.getElementById("agencyBankImage").addEventListener("change", function (
     }
 
     if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-        alert("Choose a bank image no larger than 1 MB.");
+        showToast("Choose a bank image no larger than 1 MB.", "error");
         this.value = "";
         preview.removeAttribute("src");
         preview.classList.add("hidden");
@@ -8712,12 +8733,12 @@ document.getElementById("agencyBankForm").addEventListener("submit", function (e
     const balance = Number(document.getElementById("agencyBankBalance").value);
 
     if (!name || !file || !file.type.startsWith("image/") || file.size > 1024 * 1024 || !Number.isFinite(balance) || balance < 0) {
-        alert("Enter a bank name, a valid bank image, and a balance of zero or more.");
+        showToast("Enter a bank name, a valid bank image, and a balance of zero or more.", "error");
         return;
     }
 
     if (getAgencyBanks().some(bank => bank.name.toLowerCase() === name.toLowerCase())) {
-        alert("A bank with this name is already registered.");
+        showToast("A bank with this name is already registered.", "error");
         return;
     }
 
@@ -8922,7 +8943,7 @@ document.getElementById("agencyBankDailyReportForm").addEventListener("submit", 
         const amount = amountValue ? Number(amountValue) : 0;
 
         if (!Number.isInteger(count) || count < 0 || !Number.isFinite(amount) || amount < 0) {
-            alert(`Enter a whole transaction count and a valid amount for ${row.dataset.description}.`);
+            showToast(`Enter a whole transaction count and a valid amount for ${row.dataset.description}.`, "error");
             return;
         }
 
@@ -8979,7 +9000,7 @@ document.getElementById("agencyBankDailyReportForm").addEventListener("submit", 
         .forEach(input => input.value = "0");
     document.getElementById("agencyReportNotes").value = "";
     updateAgencyReportTotals();
-    alert(isUpdate ? "Daily LPBG record updated and sent to the Business Owner." : "Daily LPBG record sent to the Business Owner.");
+    showToast(isUpdate ? "Daily LPBG record updated and sent to the Business Owner." : "Daily LPBG record sent to the Business Owner.", "success");
 });
 
 
@@ -9087,7 +9108,7 @@ document.getElementById("businessReportForm").addEventListener("submit", functio
     const transactions = [];
 
     if (!reportDate || !Number.isFinite(openingBalance) || openingBalance < 0 || !Number.isFinite(closingBalance) || closingBalance < 0) {
-        alert("Enter a report date and valid opening and closing balances.");
+        showToast("Enter a report date and valid opening and closing balances.", "error");
         return;
     }
 
@@ -9101,7 +9122,7 @@ document.getElementById("businessReportForm").addEventListener("submit", functio
 
         const amount = Number(amountValue);
         if (!description || !Number.isFinite(amount) || amount <= 0) {
-            alert("Complete each transaction with details and an amount greater than zero, or remove the empty row.");
+            showToast("Complete each transaction with details and an amount greater than zero, or remove the empty row.", "error");
             return;
         }
 
@@ -9109,7 +9130,7 @@ document.getElementById("businessReportForm").addEventListener("submit", functio
     }
 
     if (!transactions.length && !notes) {
-        alert("Add at least one transaction or a note before submitting the report.");
+        showToast("Add at least one transaction or a note before submitting the report.", "error");
         return;
     }
 
@@ -9156,7 +9177,7 @@ document.getElementById("businessReportForm").addEventListener("submit", functio
     document.getElementById("businessReportEntries").innerHTML = "";
     addBusinessReportLine();
     renderMyBusinessReports();
-    alert(isUpdate ? "Daily report updated and sent to the Business Owner." : "Daily report sent to the Business Owner.");
+    showToast(isUpdate ? "Daily report updated and sent to the Business Owner." : "Daily report sent to the Business Owner.", "success");
 });
 
 
@@ -9273,7 +9294,7 @@ window.addEventListener(
             }
         } catch (error) {
             console.error("Could not initialize the backend:", error);
-            alert(`The application could not connect to its backend. ${error.message}`);
+            showToast(`The application could not connect to its backend. ${error.message}`, "error");
         }
 
         updateBusinessDisplay();
@@ -9365,8 +9386,8 @@ function resetInactivityTimer() {
         }).catch(error => {
             console.error("Could not refresh the server session:", error);
             if (error.status === 401) {
-                alert("Your server session expired. Please sign in again.");
-                location.reload();
+                showToast("Your server session expired. Please sign in again.", "warning");
+                setTimeout(() => location.reload(), 2500);
             }
         });
     }

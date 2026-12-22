@@ -4593,6 +4593,9 @@ button:disabled {
     color: white;
     box-shadow: 0 10px 30px rgba(0, 0, 0, .2);
     line-height: 1.4;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    cursor: pointer;
     animation: toastIn var(--motion-slow) var(--ease-out);
 }
 
