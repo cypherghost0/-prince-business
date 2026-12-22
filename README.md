@@ -48,7 +48,7 @@ All settings are environment variables (see `.env.example`).
 
 | Setting | Purpose |
 | --- | --- |
-| `APP_ENV` | `local` or `production`. In production the `log` SMS/email drivers and the `fake` payment driver are disabled. |
+| `APP_ENV` | `local` or `production`. In production the `log` SMS/email drivers and the `fake` payment driver are disabled. Vercel's production deployment always counts as production. |
 | `APP_KEY` | Encrypts authenticator-app secrets. If you change it, everyone using an authenticator app must set it up again. |
 | `APP_TIMEZONE` | Time zone for request times shown to IT (default `Africa/Kigali`). |
 | `DATABASE_URL` | Supabase PostgreSQL connection string, without the password. |

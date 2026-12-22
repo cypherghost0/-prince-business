@@ -19,12 +19,17 @@ export function envList(key: string): string[] {
         .filter(item => item !== "");
 }
 
+/** Vercel's live deployment counts as production even if APP_ENV says otherwise. */
+function isVercelProduction(): boolean {
+    return env("VERCEL_ENV") === "production";
+}
+
 export function isProduction(): boolean {
-    return env("APP_ENV", "production").toLowerCase() === "production";
+    return isVercelProduction() || env("APP_ENV", "production").toLowerCase() === "production";
 }
 
 export function isLocalEnvironment(): boolean {
-    return env("APP_ENV", "production").toLowerCase() === "local";
+    return !isVercelProduction() && env("APP_ENV", "production").toLowerCase() === "local";
 }
 
 export function sessionIdleSeconds(): number {
