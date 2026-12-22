@@ -4628,24 +4628,24 @@ button:disabled {
 }
 
 /* ============================================================
-           CONFIRM DIALOG
+           IN-APP DIALOGS
         ============================================================ */
 
-.confirm-modal {
+.app-dialog-modal {
     z-index: 10500;
 }
 
-.confirm-dialog {
+.app-dialog {
     width: 440px;
 }
 
-.confirm-dialog h2 {
+.app-dialog h2 {
     margin: 0 0 10px;
     font-size: 20px;
     color: #111827;
 }
 
-.confirm-dialog p {
+.app-dialog > p:not(.form-message) {
     margin: 0;
     color: #4b5563;
     line-height: 1.5;
@@ -4668,11 +4668,11 @@ button:disabled {
 }
 
 @media (max-width: 560px) {
-    .confirm-dialog .modal-actions {
+    .app-dialog .modal-actions {
         flex-direction: column-reverse;
     }
 
-    .confirm-dialog .modal-actions button {
+    .app-dialog .modal-actions button {
         width: 100%;
     }
 }

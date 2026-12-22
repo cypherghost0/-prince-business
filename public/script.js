@@ -3433,7 +3433,7 @@ function downloadInventoryExcel(inventory, filenamePrefix) {
    STOCK ADD
 ========================================================= */
 
-function increaseStock(id) {
+async function increaseStock(id) {
 
     const product =
         products.find(
@@ -3445,20 +3445,18 @@ function increaseStock(id) {
         return;
 
 
-    const amount =
-        Number(
-            prompt(
-                "How many products do you want to add?"
-            )
-        );
+    const result = await formDialog({
+        title: `Add stock: ${product.name}`,
+        message: `Current quantity: ${product.quantity}.`,
+        fields: [{ name: "amount", label: "Quantity to add", type: "number", inputMode: "numeric", min: 1, step: 1 }],
+        confirmLabel: "Add stock",
+        validate: values => positiveWholeNumberError(values.amount)
+    });
 
-
-    if (
-        !Number.isFinite(amount) ||
-        amount <= 0
-    )
+    if (!result)
         return;
 
+    const amount = Number(result.amount);
 
     product.quantity += amount;
 
@@ -3478,7 +3476,7 @@ function increaseStock(id) {
    STOCK DECREASE
 ========================================================= */
 
-function decreaseStock(id) {
+async function decreaseStock(id) {
 
     const product =
         products.find(
@@ -3490,30 +3488,19 @@ function decreaseStock(id) {
         return;
 
 
-    const amount =
-        Number(
-            prompt(
-                "How many products do you want to remove?"
-            )
-        );
+    const result = await formDialog({
+        title: `Remove stock: ${product.name}`,
+        message: `Current quantity: ${product.quantity}.`,
+        fields: [{ name: "amount", label: "Quantity to remove", type: "number", inputMode: "numeric", min: 1, max: product.quantity, step: 1 }],
+        confirmLabel: "Remove stock",
+        validate: values => positiveWholeNumberError(values.amount) ||
+            (Number(values.amount) > product.quantity ? `You cannot remove more than the ${product.quantity} in stock.` : null)
+    });
 
-
-    if (
-        !Number.isFinite(amount) ||
-        amount <= 0
-    )
+    if (!result)
         return;
 
-
-    if (amount > product.quantity) {
-
-        showToast(
-            "You cannot remove more than available stock.", "error");
-
-        return;
-
-    }
-
+    const amount = Number(result.amount);
 
     product.quantity -= amount;
 
@@ -3528,7 +3515,7 @@ function decreaseStock(id) {
    EDIT PRODUCT
 ========================================================= */
 
-function editProduct(id) {
+async function editProduct(id) {
 
     if (!currentUser || currentUser.role !== "STOCK") {
         showToast("Only the Stock Manager can change product prices.", "error");
@@ -3545,44 +3532,31 @@ function editProduct(id) {
         return;
 
 
-    const newName =
-        prompt(
-            "Product name:",
-            product.name
-        );
+    const result = await formDialog({
+        title: "Edit product",
+        fields: [
+            { name: "name", label: "Product name", value: product.name, maxLength: 120 },
+            { name: "price", label: "Selling price (RWF)", type: "number", inputMode: "decimal", min: 0, step: "any", value: String(product.price ?? "") }
+        ],
+        confirmLabel: "Save changes",
+        validate: values => {
+            if (!values.name)
+                return "Enter a product name.";
+            const price = Number(values.price);
+            if (values.price === "" || !Number.isFinite(price) || price < 0)
+                return "Enter a valid price of zero or more.";
+            return null;
+        }
+    });
 
-
-    if (newName === null)
+    if (!result)
         return;
-
-
-    const newPrice =
-        Number(
-            prompt(
-                "Product price:",
-                product.price
-            )
-        );
-
-
-    if (
-        !Number.isFinite(newPrice) ||
-        newPrice < 0
-    ) {
-
-        showToast(
-            "Invalid price.", "error");
-
-        return;
-
-    }
-
 
     product.name =
-        newName.trim();
+        result.name;
 
     product.price =
-        newPrice;
+        Number(result.price);
 
     product.priceSet =
         true;
@@ -4650,38 +4624,78 @@ function showToast(message, type = "success") {
 }
 
 /* =========================================================
-   CONFIRM DIALOG
-   In-app replacement for window.confirm(). Resolves true when the
-   person confirms, false on cancel, Escape or a click outside.
+   IN-APP DIALOGS
+   Replacements for window.confirm() and window.prompt().
 ========================================================= */
 
-function confirmDialog(message, options = {}) {
+let dialogCount = 0;
+
+/**
+ * Opens a dialog with optional input fields. Resolves with an object of the
+ * trimmed field values when submitted, or null on Cancel, Escape or a click
+ * outside. validate(values) may return an error message to keep it open.
+ *
+ * Field: { name, label, type, value, inputMode, autocomplete, min, max, step, maxLength }
+ */
+function formDialog(options = {}) {
     const {
         title = "Are you sure?",
+        message = "",
+        fields = [],
         confirmLabel = "Confirm",
         cancelLabel = "Cancel",
-        danger = false
+        danger = false,
+        validate = null
     } = options;
+    const id = `appDialog${++dialogCount}`;
 
     return new Promise(resolve => {
         const previousFocus = document.activeElement;
         const modal = document.createElement("div");
-        modal.className = "modal confirm-modal";
+        modal.className = "modal app-dialog-modal";
 
-        const dialog = document.createElement("div");
-        dialog.className = "modal-content confirm-dialog";
-        dialog.setAttribute("role", "alertdialog");
-        dialog.setAttribute("aria-modal", "true");
-        dialog.setAttribute("aria-labelledby", "confirmDialogTitle");
-        dialog.setAttribute("aria-describedby", "confirmDialogMessage");
+        const form = document.createElement("form");
+        form.className = "modal-content app-dialog";
+        form.noValidate = true;
+        form.setAttribute("role", fields.length ? "dialog" : "alertdialog");
+        form.setAttribute("aria-modal", "true");
+        form.setAttribute("aria-labelledby", `${id}Title`);
 
         const heading = document.createElement("h2");
-        heading.id = "confirmDialogTitle";
+        heading.id = `${id}Title`;
         heading.textContent = title;
+        form.appendChild(heading);
 
-        const text = document.createElement("p");
-        text.id = "confirmDialogMessage";
-        text.textContent = message;
+        if (message) {
+            const text = document.createElement("p");
+            text.id = `${id}Message`;
+            text.textContent = message;
+            form.setAttribute("aria-describedby", text.id);
+            form.appendChild(text);
+        }
+
+        const inputs = fields.map((field, index) => {
+            const label = document.createElement("label");
+            label.htmlFor = `${id}Field${index}`;
+            label.textContent = field.label;
+            const input = document.createElement("input");
+            input.id = label.htmlFor;
+            input.name = field.name;
+            input.type = field.type || "text";
+            input.value = field.value ?? "";
+            input.autocomplete = field.autocomplete || "off";
+            for (const attribute of ["inputMode", "min", "max", "step", "maxLength"]) {
+                if (field[attribute] !== undefined)
+                    input[attribute] = field[attribute];
+            }
+            form.append(label, input);
+            return input;
+        });
+
+        const error = document.createElement("p");
+        error.className = "form-message error hidden";
+        error.setAttribute("role", "alert");
+        form.appendChild(error);
 
         const actions = document.createElement("div");
         actions.className = "modal-actions";
@@ -4690,13 +4704,12 @@ function confirmDialog(message, options = {}) {
         cancelButton.className = "secondary-button";
         cancelButton.textContent = cancelLabel;
         const confirmButton = document.createElement("button");
-        confirmButton.type = "button";
+        confirmButton.type = "submit";
         confirmButton.className = danger ? "danger-button" : "primary-button";
         confirmButton.textContent = confirmLabel;
         actions.append(cancelButton, confirmButton);
-
-        dialog.append(heading, text, actions);
-        modal.appendChild(dialog);
+        form.appendChild(actions);
+        modal.appendChild(form);
 
         let settled = false;
         const close = result => {
@@ -4710,29 +4723,69 @@ function confirmDialog(message, options = {}) {
             resolve(result);
         };
         const onKeydown = event => {
+            // Only the topmost dialog reacts.
+            const open = document.querySelectorAll(".app-dialog-modal");
+            if (modal !== open[open.length - 1])
+                return;
             if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
-                close(false);
+                close(null);
             } else if (event.key === "Tab") {
                 // Keep focus inside the dialog.
+                const focusable = [...inputs, cancelButton, confirmButton];
+                const index = focusable.indexOf(document.activeElement);
+                const next = event.shiftKey
+                    ? (index <= 0 ? focusable.length - 1 : index - 1)
+                    : (index === -1 || index === focusable.length - 1 ? 0 : index + 1);
                 event.preventDefault();
-                (document.activeElement === cancelButton ? confirmButton : cancelButton).focus();
+                focusable[next].focus();
             }
         };
 
-        cancelButton.addEventListener("click", () => close(false));
-        confirmButton.addEventListener("click", () => close(true));
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+            const values = {};
+            inputs.forEach(input => {
+                values[input.name] = input.type === "password" ? input.value : input.value.trim();
+            });
+            const problem = validate ? validate(values) : null;
+            if (problem) {
+                error.textContent = problem;
+                // Restart the shake animation on repeated errors.
+                error.classList.add("hidden");
+                void error.offsetWidth;
+                error.classList.remove("hidden");
+                return;
+            }
+            close(values);
+        });
+        cancelButton.addEventListener("click", () => close(null));
         modal.addEventListener("click", event => {
             if (event.target === modal)
-                close(false);
+                close(null);
         });
         document.addEventListener("keydown", onKeydown, true);
 
         document.body.appendChild(modal);
-        // Destructive actions start on Cancel so Enter does not delete by accident.
-        (danger ? cancelButton : confirmButton).focus();
+        if (inputs.length) {
+            inputs[0].focus();
+            inputs[0].select?.();
+        } else {
+            // Destructive actions start on Cancel so Enter does not delete by accident.
+            (danger ? cancelButton : confirmButton).focus();
+        }
     });
+}
+
+/** In-app replacement for window.confirm(). Resolves true or false. */
+async function confirmDialog(message, options = {}) {
+    return (await formDialog({ ...options, message, fields: [] })) !== null;
+}
+
+/** Validation helper for whole-number quantity fields. */
+function positiveWholeNumberError(value) {
+    return /^[0-9]+$/.test(value) && Number(value) > 0 ? null : "Enter a whole number greater than zero.";
 }
 
 /* =========================================================
@@ -5429,21 +5482,25 @@ function renderUsers() {
 }
 
 async function resetUserPassword(username) {
-    const password = prompt(`Enter a new password for ${username}:`);
-    if (password === null)
+    const result = await formDialog({
+        title: `Reset password for ${username}`,
+        message: "At least 8 characters with uppercase and lowercase letters, a number, and a symbol.",
+        fields: [
+            { name: "password", label: "New password", type: "password", autocomplete: "new-password" },
+            { name: "confirmation", label: "Confirm new password", type: "password", autocomplete: "new-password" }
+        ],
+        confirmLabel: "Continue",
+        validate: values => {
+            if (!isStrongPassword(values.password))
+                return "Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.";
+            if (values.password !== values.confirmation)
+                return "The passwords do not match.";
+            return null;
+        }
+    });
+    if (!result)
         return;
-    if (!isStrongPassword(password)) {
-        showToast("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.", "error");
-        return;
-    }
-
-    const confirmation = prompt("Confirm the new password:");
-    if (confirmation === null)
-        return;
-    if (password !== confirmation) {
-        showToast("The passwords do not match.", "error");
-        return;
-    }
+    const password = result.password;
 
     const resetTwoFactor = await confirmDialog(
         "Turn it off only if they lost access to their phone, authenticator app, or email.",
@@ -8759,7 +8816,7 @@ function renderAgencyBanks() {
 }
 
 
-function updateAgencyBankBalance(bankId) {
+async function updateAgencyBankBalance(bankId) {
 
     if (!currentUser || currentUser.role !== "AGENCY BANKING")
         return;
@@ -8768,15 +8825,21 @@ function updateAgencyBankBalance(bankId) {
     if (!bank)
         return;
 
-    const value = prompt(`Enter the current balance for ${bank.name} (RWF):`, String(bank.balance));
-    if (value === null)
+    const result = await formDialog({
+        title: `Update balance: ${bank.name}`,
+        fields: [{ name: "balance", label: "Current balance (RWF)", type: "number", inputMode: "decimal", min: 0, step: "any", value: String(bank.balance) }],
+        confirmLabel: "Save balance",
+        validate: values => {
+            const amount = Number(values.balance);
+            return values.balance === "" || !Number.isFinite(amount) || amount < 0
+                ? "Enter a valid bank balance of zero or more."
+                : null;
+        }
+    });
+    if (!result)
         return;
 
-    const balance = Number(value.trim());
-    if (!value.trim() || !Number.isFinite(balance) || balance < 0) {
-        showToast("Enter a valid bank balance of zero or more.", "error");
-        return;
-    }
+    const balance = Number(result.balance);
 
     bank.balance = balance;
     bank.updatedAt = new Date().toLocaleString();
