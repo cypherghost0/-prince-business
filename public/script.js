@@ -9244,7 +9244,7 @@ window.addEventListener(
                 localStorage.removeItem(SESSION_LAST_ACTIVITY_KEY);
             }
         } catch (error) {
-            console.error("Could not initialize the PHP backend:", error);
+            console.error("Could not initialize the backend:", error);
             alert(`The application could not connect to its backend. ${error.message}`);
         }
 

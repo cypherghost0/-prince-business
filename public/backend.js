@@ -1,5 +1,5 @@
 (function () {
-    const apiUrl = "backend/api.php";
+    const apiUrl = "/api";
     let csrfToken = "";
     let saveQueue = Promise.resolve();
     let stateVersions = {};
@@ -26,7 +26,7 @@
         try {
             response = await fetch(`${apiUrl}?action=${encodeURIComponent(action)}`, fetchOptions);
         } catch (error) {
-            throw new Error("Cannot connect to the PHP backend. Check the web server and database configuration.");
+            throw new Error("Cannot connect to the server. Check the server and database configuration.");
         }
 
         let result;
@@ -38,7 +38,7 @@
             const preview = responseText.trim().slice(0, 300);
             const detail = preview ? ` Response: ${preview}` : "";
             throw new Error(
-                `The PHP backend returned an invalid response (${response.status}).${detail}`
+                `The server returned an invalid response (${response.status}).${detail}`
             );
         }
 

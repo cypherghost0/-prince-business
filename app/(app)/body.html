@@ -1,20 +1,3 @@
-<?php
-declare(strict_types=1);
-require_once __DIR__ . '/backend/bootstrap.php';
-sendSecurityHeaders();
-header('Cache-Control: no-store');
-?>
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LE PRINCE BUSINESS GROUP LTD</title>
-    <link rel="stylesheet" href="bar.css">
-</head>
-
-<body>
 
     <!-- ================= LOGIN ================= -->
 
@@ -2499,8 +2482,3 @@ header('Cache-Control: no-store');
         </div>
     </div>
 
-    <script src="backend.js?v=<?= filemtime(__DIR__ . DIRECTORY_SEPARATOR . 'backend.js') ?>"></script>
-    <script src="script.js?v=<?= filemtime(__DIR__ . DIRECTORY_SEPARATOR . 'script.js') ?>"></script>
-</body>
-
-</html>
