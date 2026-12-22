@@ -2127,7 +2127,7 @@ async function deleteWorker(id) {
         return;
     }
 
-    if (!confirm(`Permanently delete ${worker.name}'s account and related security data, requests, startup materials, and personal stock? Remaining stock will return to Stock Manager inventory. Sales and daily reports will be retained with the account holder anonymized.`))
+    if (!(await confirmDialog(`Permanently delete ${worker.name}'s account and related security data, requests, startup materials, and personal stock? Remaining stock will return to Stock Manager inventory. Sales and daily reports will be retained with the account holder anonymized.`, { title: "Delete account?", confirmLabel: "Delete account", danger: true })))
         return;
 
     try {
@@ -3599,13 +3599,9 @@ function editProduct(id) {
    REMOVE PRODUCT
 ========================================================= */
 
-function removeProduct(id) {
+async function removeProduct(id) {
 
-    if (
-        !confirm(
-            "Delete this product?"
-        )
-    )
+    if (!(await confirmDialog("This product will be removed from the catalog.", { title: "Delete this product?", confirmLabel: "Delete product", danger: true })))
         return;
 
 
@@ -3622,7 +3618,7 @@ function removeProduct(id) {
 }
 
 
-function removeAllProducts() {
+async function removeAllProducts() {
 
     if (!currentUser || currentUser.role !== "STOCK") {
         showToast("Only the Stock Manager can remove all products.", "error");
@@ -3632,7 +3628,7 @@ function removeAllProducts() {
     if (!products.length && !Object.keys(cashierInventories).length)
         return;
 
-    if (!confirm("Delete all saved products and distributed stock? This cannot be undone."))
+    if (!(await confirmDialog("All saved products and distributed stock will be deleted. This cannot be undone.", { title: "Delete all products?", confirmLabel: "Delete everything", danger: true })))
         return;
 
     products = [];
@@ -4514,8 +4510,11 @@ function collectMobileMoney(amount, phone, provider) {
             setPaymentDialog("waiting", "Checking payment…", "Asking the provider for the latest status.");
             poll();
         };
-        cancelButton.onclick = () => {
-            if (depositId && !confirm("Stop waiting? If the customer approves later, the money is still received and appears under Mobile Money, but this sale will not be recorded."))
+        cancelButton.onclick = async () => {
+            if (depositId && !(await confirmDialog("If the customer approves later, the money is still received and appears under Mobile Money, but this sale will not be recorded.", { title: "Stop waiting for payment?", confirmLabel: "Stop waiting", cancelLabel: "Keep waiting" })))
+                return;
+            // The payment may have finished while the dialog was open.
+            if (stopped)
                 return;
             finish(null);
         };
@@ -4647,6 +4646,92 @@ function showToast(message, type = "success") {
     toast.addEventListener("mouseleave", () => {
         clearTimeout(timer);
         timer = setTimeout(dismiss, 2500);
+    });
+}
+
+/* =========================================================
+   CONFIRM DIALOG
+   In-app replacement for window.confirm(). Resolves true when the
+   person confirms, false on cancel, Escape or a click outside.
+========================================================= */
+
+function confirmDialog(message, options = {}) {
+    const {
+        title = "Are you sure?",
+        confirmLabel = "Confirm",
+        cancelLabel = "Cancel",
+        danger = false
+    } = options;
+
+    return new Promise(resolve => {
+        const previousFocus = document.activeElement;
+        const modal = document.createElement("div");
+        modal.className = "modal confirm-modal";
+
+        const dialog = document.createElement("div");
+        dialog.className = "modal-content confirm-dialog";
+        dialog.setAttribute("role", "alertdialog");
+        dialog.setAttribute("aria-modal", "true");
+        dialog.setAttribute("aria-labelledby", "confirmDialogTitle");
+        dialog.setAttribute("aria-describedby", "confirmDialogMessage");
+
+        const heading = document.createElement("h2");
+        heading.id = "confirmDialogTitle";
+        heading.textContent = title;
+
+        const text = document.createElement("p");
+        text.id = "confirmDialogMessage";
+        text.textContent = message;
+
+        const actions = document.createElement("div");
+        actions.className = "modal-actions";
+        const cancelButton = document.createElement("button");
+        cancelButton.type = "button";
+        cancelButton.className = "secondary-button";
+        cancelButton.textContent = cancelLabel;
+        const confirmButton = document.createElement("button");
+        confirmButton.type = "button";
+        confirmButton.className = danger ? "danger-button" : "primary-button";
+        confirmButton.textContent = confirmLabel;
+        actions.append(cancelButton, confirmButton);
+
+        dialog.append(heading, text, actions);
+        modal.appendChild(dialog);
+
+        let settled = false;
+        const close = result => {
+            if (settled)
+                return;
+            settled = true;
+            document.removeEventListener("keydown", onKeydown, true);
+            modal.remove();
+            if (previousFocus && document.contains(previousFocus))
+                previousFocus.focus();
+            resolve(result);
+        };
+        const onKeydown = event => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                close(false);
+            } else if (event.key === "Tab") {
+                // Keep focus inside the dialog.
+                event.preventDefault();
+                (document.activeElement === cancelButton ? confirmButton : cancelButton).focus();
+            }
+        };
+
+        cancelButton.addEventListener("click", () => close(false));
+        confirmButton.addEventListener("click", () => close(true));
+        modal.addEventListener("click", event => {
+            if (event.target === modal)
+                close(false);
+        });
+        document.addEventListener("keydown", onKeydown, true);
+
+        document.body.appendChild(modal);
+        // Destructive actions start on Cancel so Enter does not delete by accident.
+        (danger ? cancelButton : confirmButton).focus();
     });
 }
 
@@ -4788,7 +4873,7 @@ async function disableTwoFactor() {
         document.getElementById("securityPassword").focus();
         return;
     }
-    if (!confirm("Turn off two-step verification? Your account will be protected by your password only."))
+    if (!(await confirmDialog("Your account will be protected by your password only.", { title: "Turn off two-step verification?", confirmLabel: "Turn off", danger: true })))
         return;
     try {
         const result = await window.backendRequest("auth/2fa/disable", {
@@ -5360,8 +5445,9 @@ async function resetUserPassword(username) {
         return;
     }
 
-    const resetTwoFactor = confirm(
-        `Also turn off two-step verification for ${username}?\n\nChoose OK only if they lost access to their phone, authenticator app, or email.`
+    const resetTwoFactor = await confirmDialog(
+        "Turn it off only if they lost access to their phone, authenticator app, or email.",
+        { title: `Also turn off two-step verification for ${username}?`, confirmLabel: "Turn it off", cancelLabel: "Keep it on" }
     );
 
     try {
@@ -5426,7 +5512,7 @@ async function renderPasswordResetRequests() {
 async function dismissPasswordResetRequest(requestId) {
     if (!currentUser || currentUser.role !== "IT")
         return;
-    if (!confirm("Dismiss this password-reset request?"))
+    if (!(await confirmDialog("The request will be removed from the list. The password will not change.", { title: "Dismiss this password-reset request?", confirmLabel: "Dismiss request" })))
         return;
 
     try {
@@ -5585,7 +5671,7 @@ async function rejectPendingUserApproval(id) {
     if (!request)
         return;
 
-    if (!confirm(`Reject the registration for ${request.name}?`))
+    if (!(await confirmDialog(`${request.name} will not get an account.`, { title: "Reject this registration?", confirmLabel: "Reject", danger: true })))
         return;
 
     try {
@@ -6008,7 +6094,7 @@ function renderStartupMaterialsManager() {
 }
 
 
-function removeStartupMaterial(username, materialId) {
+async function removeStartupMaterial(username, materialId) {
 
     if (!currentUser || currentUser.role !== "STOCK") {
         showToast("Only the Stock Manager can remove startup materials.", "error");
@@ -6023,7 +6109,7 @@ function removeStartupMaterial(username, materialId) {
     if (!owner || !material)
         return;
 
-    if (!confirm(`Remove ${material.name} from ${owner.name}'s startup materials? This cannot be undone.`))
+    if (!(await confirmDialog(`${material.name} will be removed from ${owner.name}'s startup materials. This cannot be undone.`, { title: "Remove startup material?", confirmLabel: "Remove", danger: true })))
         return;
 
     materials.splice(materialIndex, 1);
@@ -8032,7 +8118,7 @@ function renderCashierStock() {
         : `<tr><td colspan="6">No products in your stock.</td></tr>`;
 }
 
-function deleteOwnShopProduct(productId) {
+async function deleteOwnShopProduct(productId) {
 
     if (!currentUser || !ownProductShopRoles.includes(currentUser.role))
         return;
@@ -8045,7 +8131,7 @@ function deleteOwnShopProduct(productId) {
     );
     const product = inventory[productIndex];
 
-    if (!product || !confirm(`Delete ${product.name} from your own stock?`))
+    if (!product || !(await confirmDialog(`${product.name} will be removed from your own stock.`, { title: "Delete this product?", confirmLabel: "Delete product", danger: true })))
         return;
 
     inventory.splice(productIndex, 1);
@@ -8056,7 +8142,7 @@ function deleteOwnShopProduct(productId) {
     updateDashboard();
 }
 
-function returnOwnShopStock(productId) {
+async function returnOwnShopStock(productId) {
 
     if (!currentUser || !ownProductShopRoles.includes(currentUser.role))
         return;
@@ -8075,7 +8161,7 @@ function returnOwnShopStock(productId) {
         return;
     }
 
-    if (!confirm(`Return ${personalProduct.quantity} ${personalProduct.name} to business stock?`))
+    if (!(await confirmDialog(`${personalProduct.quantity} ${personalProduct.name} will move from your stock back to business stock.`, { title: "Return stock?", confirmLabel: "Return stock" })))
         return;
 
     businessProduct.quantity = (Number(businessProduct.quantity) || 0) + (Number(personalProduct.quantity) || 0);
@@ -8095,7 +8181,7 @@ function returnOwnShopStock(productId) {
 }
 
 
-function removeFromCashierStock(productId) {
+async function removeFromCashierStock(productId) {
 
     if (!currentUser || !salesInventoryRoles.includes(currentUser.role))
         return;
@@ -8111,7 +8197,7 @@ function removeFromCashierStock(productId) {
         return;
     }
 
-    if (!confirm(`Delete ${product.name} from your personal stock? This will not remove the business catalog product.`))
+    if (!(await confirmDialog(`${product.name} will be removed from your personal stock. The business catalog product is not affected.`, { title: "Delete from your stock?", confirmLabel: "Delete", danger: true })))
         return;
 
     inventory.splice(productIndex, 1);
@@ -8312,7 +8398,7 @@ function closeStockRequestDetails() {
 }
 
 
-function approveStockRequest(id) {
+async function approveStockRequest(id) {
 
     const request =
         stockRequests.find(r => r.id === id);
@@ -8352,7 +8438,7 @@ function approveStockRequest(id) {
         ? `Accept the proposed price of ${money(approvedPrice)} and transfer ${safe(request.quantity)} x ${product.name} to ${request.requestedBy}'s stock?`
         : `Approve and transfer ${safe(request.quantity)} x ${product.name} to ${request.requestedBy}'s stock?`;
 
-    if (!confirm(confirmation))
+    if (!(await confirmDialog(confirmation, { title: "Approve stock request?", confirmLabel: "Approve and transfer" })))
         return;
 
     product.price = approvedPrice;
@@ -8404,7 +8490,7 @@ function approveStockRequest(id) {
 }
 
 
-function rejectStockRequest(id) {
+async function rejectStockRequest(id) {
 
     const request =
         stockRequests.find(r => r.id === id);
@@ -8415,7 +8501,7 @@ function rejectStockRequest(id) {
         !["OWNER", "STOCK"].includes(currentUser.role))
         return;
 
-    if (!confirm("Reject this stock request?"))
+    if (!(await confirmDialog("The requester will see that it was rejected.", { title: "Reject this stock request?", confirmLabel: "Reject", danger: true })))
         return;
 
     request.status = "REJECTED";

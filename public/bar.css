@@ -4626,3 +4626,53 @@ button:disabled {
         max-width: none;
     }
 }
+
+/* ============================================================
+           CONFIRM DIALOG
+        ============================================================ */
+
+.confirm-modal {
+    z-index: 10500;
+}
+
+.confirm-dialog {
+    width: 440px;
+}
+
+.confirm-dialog h2 {
+    margin: 0 0 10px;
+    font-size: 20px;
+    color: #111827;
+}
+
+.confirm-dialog p {
+    margin: 0;
+    color: #4b5563;
+    line-height: 1.5;
+    white-space: pre-line;
+}
+
+.danger-button {
+    padding: 12px 18px;
+    border: none;
+    border-radius: 7px;
+    background: #dc2626;
+    color: white;
+    font-weight: bold;
+    cursor: pointer;
+    transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.danger-button:hover {
+    background: #b91c1c;
+}
+
+@media (max-width: 560px) {
+    .confirm-dialog .modal-actions {
+        flex-direction: column-reverse;
+    }
+
+    .confirm-dialog .modal-actions button {
+        width: 100%;
+    }
+}
