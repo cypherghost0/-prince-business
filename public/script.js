@@ -430,15 +430,42 @@ function showTwoFactorStep(method, destination) {
     document.getElementById("loginCredentialsStep").classList.add("hidden");
     document.getElementById("twoFactorStep").classList.remove("hidden");
     document.getElementById("twoFactorResend").classList.toggle("hidden", method === "totp");
+    if (method !== "totp")
+        startResendCooldown();
     document.getElementById("twoFactorHint").textContent = method === "totp"
         ? "Enter the 6-digit code from your authenticator app."
-        : `We sent a 6-digit code by ${method === "sms" ? "SMS" : "email"} to ${destination}.`;
+        : method === "sms"
+            ? `We sent a 6-digit code by SMS to ${destination}.`
+            : `We sent a 6-digit code by email to ${destination}. Check your spam folder if it does not arrive within a minute.`;
     const input = document.getElementById("twoFactorCode");
     input.value = "";
     input.focus();
 }
 
+let resendCooldownTimer = null;
+
+/* The server accepts a new code request only 30 seconds after the last one. */
+function startResendCooldown(seconds = 30) {
+    const button = document.getElementById("twoFactorResend");
+    clearInterval(resendCooldownTimer);
+    let remaining = seconds;
+    const tick = () => {
+        if (remaining <= 0) {
+            clearInterval(resendCooldownTimer);
+            button.disabled = false;
+            button.textContent = "Send a new code";
+            return;
+        }
+        button.disabled = true;
+        button.textContent = `Send a new code (${remaining}s)`;
+        remaining -= 1;
+    };
+    tick();
+    resendCooldownTimer = setInterval(tick, 1000);
+}
+
 function cancelTwoFactorStep() {
+    clearInterval(resendCooldownTimer);
     twoFactorLoginMethod = "";
     document.getElementById("twoFactorStep").classList.add("hidden");
     document.getElementById("loginCredentialsStep").classList.remove("hidden");
@@ -463,9 +490,9 @@ async function verifyTwoFactorLogin(event) {
         showLoginMessage("");
         await finishSignIn(result);
     } catch (error) {
-        showLoginMessage(error.message);
         if (error.status === 401)
             cancelTwoFactorStep();
+        showLoginMessage(error.message);
     } finally {
         setButtonLoading(button, false);
     }
@@ -476,13 +503,14 @@ async function resendTwoFactorCode() {
     setButtonLoading(button, true, "Sending…");
     try {
         const result = await window.backendRequest("auth/2fa/resend", { method: "POST", body: {} });
+        setButtonLoading(button, false);
         showLoginMessage(`A new code was sent to ${result.destination}.`, "success");
+        startResendCooldown();
     } catch (error) {
-        showLoginMessage(error.message);
+        setButtonLoading(button, false);
         if (error.status === 401)
             cancelTwoFactorStep();
-    } finally {
-        setButtonLoading(button, false);
+        showLoginMessage(error.message);
     }
 }
 

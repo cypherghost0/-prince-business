@@ -1,6 +1,6 @@
 import "server-only";
 import { randomInt, randomUUID } from "node:crypto";
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
 import { query, transaction, isUniqueViolation } from "./db";
 import { appName, appTimeZone, envInt, envList, sessionIdleSeconds } from "./env";
 import { ApiError, fail } from "./errors";
@@ -28,6 +28,28 @@ import { normalizedJson, numberValue, type JsonMap } from "./values";
 
 const MAX_BODY_BYTES = 7_000_000;
 
+/** "Chrome on Windows" style summary of a User-Agent header. */
+function describeDevice(userAgent: string): string {
+    const ua = userAgent.slice(0, 400);
+    if (ua === "") return "Unknown device";
+    const browser =
+        /Edg\//.test(ua) ? "Edge" :
+        /OPR\/|Opera/.test(ua) ? "Opera" :
+        /SamsungBrowser\//.test(ua) ? "Samsung Internet" :
+        /Firefox\/|FxiOS/.test(ua) ? "Firefox" :
+        /Chrome\/|CriOS/.test(ua) ? "Chrome" :
+        /Safari\//.test(ua) ? "Safari" : "Unknown browser";
+    const os =
+        /Windows NT/.test(ua) ? "Windows" :
+        /iPhone/.test(ua) ? "iPhone" :
+        /iPad/.test(ua) ? "iPad" :
+        /Android/.test(ua) ? "Android" :
+        /Mac OS X|Macintosh/.test(ua) ? "macOS" :
+        /CrOS/.test(ua) ? "ChromeOS" :
+        /Linux/.test(ua) ? "Linux" : "an unknown system";
+    return `${browser} on ${os}`;
+}
+
 /** One API request: its session, body and helpers (the PHP globals). */
 class Context {
     private bodyCache: JsonMap | undefined;
@@ -46,6 +68,30 @@ class Context {
         const forwarded = this.request.headers.get("x-forwarded-for");
         const ip = forwarded ? forwarded.split(",").pop()!.trim() : this.request.headers.get("x-real-ip") || "unknown";
         return ip.slice(0, 45);
+    }
+
+    /** Readable sign-in details for security emails: device, IP, approximate location and time. */
+    signInDetails(): string {
+        const headers = this.request.headers;
+        const decode = (value: string | null) => {
+            try {
+                return value ? decodeURIComponent(value).replace(/[\r\n]/g, " ").slice(0, 60) : "";
+            } catch {
+                return "";
+            }
+        };
+        const location = [decode(headers.get("x-vercel-ip-city")), decode(headers.get("x-vercel-ip-country-region")), decode(headers.get("x-vercel-ip-country"))]
+            .filter(part => part !== "")
+            .join(", ");
+        const time = new Intl.DateTimeFormat("en-GB", {
+            dateStyle: "medium", timeStyle: "short", timeZone: appTimeZone(),
+        }).format(new Date());
+        return [
+            `Device: ${describeDevice(headers.get("user-agent") ?? "")}`,
+            `IP address: ${this.ip}`,
+            location !== "" ? `Location (approximate): ${location}` : "",
+            `Time: ${time} (${appTimeZone()})`,
+        ].filter(line => line !== "").join("\n");
     }
 
     async body(): Promise<JsonMap> {
@@ -285,7 +331,19 @@ async function completeLogin(ctx: Context, user: UserRow): Promise<JsonMap> {
     await query("DELETE FROM auth_attempts WHERE kind IN ('login', '2fa') AND username = $1 AND ip = $2", [
         user.username.toLowerCase(), ctx.ip,
     ]);
+    sendSignInAlert(ctx, user);
     return { user: selfUser(user), csrf: data.csrf, config: clientConfig() };
+}
+
+/** Emails the user that their account was just signed in to, after the response is sent. */
+function sendSignInAlert(ctx: Context, user: UserRow): void {
+    if (!user.email || !emailAvailable()) return;
+    const email = user.email;
+    const details = ctx.signInDetails();
+    const message = `Hello ${user.name},\n\nYour Le Prince Business account "${user.username}" was just signed in to.\n\n${details}\n\n` +
+        "If this was you, no action is needed. If it was not you, change your password now and contact the IT System Manager.";
+    after(() => sendEmail(email, "New sign-in to your Le Prince Business account", message)
+        .catch(error => console.error("Sign-in alert email failed:", (error as Error).message)));
 }
 
 function secondFactorDestination(user: UserRow, method: string): string {
@@ -322,7 +380,8 @@ async function issueCode(ctx: Context, slot: CodeSlot, user: UserRow, method: st
             await sendSms(destination, message);
             return maskPhone(destination);
         }
-        await sendEmail(destination, "Your verification code", message);
+        await sendEmail(destination, `Your ${purpose} verification code: ${code}`,
+            `${message}\n\nRequested from:\n${ctx.signInDetails()}\n\nIf you did not request this code, change your password and contact the IT System Manager.`);
         return maskEmail(destination);
     } catch (error) {
         console.error("Verification code delivery failed:", (error as Error).message);
