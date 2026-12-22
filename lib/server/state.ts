@@ -217,9 +217,13 @@ export async function mergeScopedState(key: string, existing: unknown, submitted
         }
         submitted = allocations;
     }
-    if (isOwnerRole(user) || canManageWholeStateKey(key, user.role) || !isArr(existing) || !isArr(submitted)) {
+    if (isOwnerRole(user) || canManageWholeStateKey(key, user.role)) {
         return submitted;
     }
+    // Everyone else may only change their own rows, so a value that is not a
+    // list or map (null, a string...) must never replace everyone's data.
+    if (!isArr(submitted)) throw new ApiError("Application data is not valid.", 422);
+    if (!isArr(existing)) existing = structuredClone(stateDefaults()[key] ?? {});
 
     if (COLLECTION_KEYS.includes(key)) {
         const merged = toMap(existing);
