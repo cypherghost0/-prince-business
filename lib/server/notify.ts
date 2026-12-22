@@ -184,6 +184,9 @@ export async function sendEmail(to: string, subject: string, text: string): Prom
 function brevoCall(path: string, body: unknown) {
     const apiKey = env("BREVO_API_KEY");
     if (apiKey === "") throw new Error("Brevo is not configured. Set BREVO_API_KEY in the environment.");
+    if (apiKey.startsWith("xsmtpsib-")) {
+        throw new Error("BREVO_API_KEY is a Brevo SMTP key. Create an API key (it starts with xkeysib-) under Brevo > Settings > SMTP & API > API Keys.");
+    }
     return httpRequest("POST", "https://api.brevo.com" + path, {
         "api-key": apiKey,
         "Content-Type": "application/json",
