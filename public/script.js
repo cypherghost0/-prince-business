@@ -566,7 +566,10 @@ async function login() {
         });
         document.getElementById("loginPassword").value = "";
         if (result.twoFactorRequired) {
-            showTwoFactorStep(result.method, result.destination);
+            if (result.needsEmail)
+                showTwoFactorEmailStep();
+            else
+                showTwoFactorStep(result.method, result.destination);
             return;
         }
         await finishSignIn(result);
@@ -620,6 +623,37 @@ function setButtonLoading(button, loading, label) {
     }
 }
 
+function showTwoFactorEmailStep() {
+    document.getElementById("loginCredentialsStep").classList.add("hidden");
+    document.getElementById("twoFactorEmailStep").classList.remove("hidden");
+    const input = document.getElementById("twoFactorEmail");
+    input.value = "";
+    input.focus();
+}
+
+async function submitTwoFactorEmail(event) {
+    event?.preventDefault();
+    const email = document.getElementById("twoFactorEmail").value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        showLoginMessage("Enter a valid email address.");
+        return;
+    }
+    const button = document.getElementById("twoFactorEmailButton");
+    setButtonLoading(button, true, "Sending…");
+    try {
+        const result = await window.backendRequest("auth/2fa/email", { method: "POST", body: { email } });
+        showLoginMessage("");
+        document.getElementById("twoFactorEmailStep").classList.add("hidden");
+        showTwoFactorStep("email", result.destination);
+    } catch (error) {
+        if (error.status === 401)
+            cancelTwoFactorStep();
+        showLoginMessage(error.message);
+    } finally {
+        setButtonLoading(button, false);
+    }
+}
+
 function showTwoFactorStep(method, destination) {
     twoFactorLoginMethod = method;
     document.getElementById("loginCredentialsStep").classList.add("hidden");
@@ -663,6 +697,7 @@ function cancelTwoFactorStep() {
     clearInterval(resendCooldownTimer);
     twoFactorLoginMethod = "";
     document.getElementById("twoFactorStep").classList.add("hidden");
+    document.getElementById("twoFactorEmailStep").classList.add("hidden");
     document.getElementById("loginCredentialsStep").classList.remove("hidden");
     showLoginMessage("");
     document.getElementById("loginPassword").focus();

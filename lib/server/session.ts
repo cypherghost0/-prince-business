@@ -24,7 +24,8 @@ export type SessionData = {
     last_activity?: number;
     /** When the page was hidden or closed; the session ends unless the page comes back soon (a refresh). */
     left_at?: number;
-    pending_2fa?: CodeSlot & { user_id: number; method: string; expires: number; attempts: number };
+    /** email: an address entered at sign-in by a user who has none; saved once its code is confirmed. */
+    pending_2fa?: CodeSlot & { user_id: number; method: string; expires: number; attempts: number; email?: string };
     pending_2fa_setup?: CodeSlot & { method: string; expires: number; secret?: string };
 };
 

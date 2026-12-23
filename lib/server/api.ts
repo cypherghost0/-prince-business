@@ -700,24 +700,47 @@ async function handle(ctx: Context): Promise<Result> {
             fail("Invalid username or password.", 401);
         }
 
-        const method2fa = user.two_factor_method;
-        if (method2fa !== "none") {
-            session.regenerate();
-            delete session.data.user_id;
-            delete session.data.session_version;
-            delete session.data.last_activity;
-            session.data.pending_2fa = {
-                user_id: user.id,
-                method: method2fa,
-                expires: Math.floor(Date.now() / 1000) + 600,
-                attempts: 0,
-            };
-            const destination = method2fa === "totp"
-                ? null
-                : await issueCode(ctx, session.data.pending_2fa, user, method2fa, "sign-in");
-            return { payload: { twoFactorRequired: true, method: method2fa, destination, csrf: session.data.csrf } };
+        // Every sign-in is confirmed with a code sent by email, whatever 2FA method the user chose.
+        if (!emailAvailable()) fail("Sign-in codes cannot be sent because email is not configured. Contact IT.", 503);
+        session.regenerate();
+        delete session.data.user_id;
+        delete session.data.session_version;
+        delete session.data.last_activity;
+        session.data.pending_2fa = {
+            user_id: user.id,
+            method: "email",
+            expires: Math.floor(Date.now() / 1000) + 600,
+            attempts: 0,
+        };
+        if (!user.email) {
+            // No email on the account yet: the user enters one next (auth/2fa/email).
+            return { payload: { twoFactorRequired: true, method: "email", needsEmail: true, destination: null, csrf: session.data.csrf } };
         }
-        return { payload: await completeLogin(ctx, user) };
+        const destination = await issueCode(ctx, session.data.pending_2fa, user, "email", "sign-in");
+        return { payload: { twoFactorRequired: true, method: "email", destination, csrf: session.data.csrf } };
+    }
+
+    if (action === "auth/2fa/email" && method === "POST") {
+        ctx.requireCsrf();
+        const pending = session.data.pending_2fa;
+        if (!pending || pending.expires < Date.now() / 1000) {
+            delete session.data.pending_2fa;
+            fail("Your verification step expired. Sign in again.", 401);
+        }
+        const user = await userById(pending.user_id);
+        if (!user || !user.is_active) {
+            delete session.data.pending_2fa;
+            fail("Sign in again.", 401);
+        }
+        if (user.email) fail("Your account already has an email address. Sign in again.", 409);
+        const email = validateEmail((await ctx.body()).email);
+        if (email === null) fail("Enter your email address.", 422);
+        const taken = await query("SELECT 1 FROM users WHERE lower(email) = $1 AND id <> $2", [email, user.id]);
+        if (taken.rowCount) fail("This email address is already used by another account.", 409);
+        if (pending.sent_at && Date.now() / 1000 - pending.sent_at < 30) fail("Wait 30 seconds before requesting another code.", 429);
+        await ctx.throttle("2fa-send", 6, 60);
+        pending.email = email;
+        return { payload: { ok: true, destination: await issueCode(ctx, pending, { ...user, email }, "email", "sign-in") } };
     }
 
     if (action === "auth/2fa/verify" && method === "POST") {
@@ -734,6 +757,7 @@ async function handle(ctx: Context): Promise<Result> {
             fail("Sign in again.", 401);
         }
         const code = String((await ctx.body()).code ?? "");
+        if (!user.email && !pending.email) fail("Enter your email address to receive a code.", 422);
         if (!(await verifySecondFactor(user, pending.method, code, pending))) {
             await ctx.recordAttempt("2fa", user.username);
             pending.attempts += 1;
@@ -742,6 +766,11 @@ async function handle(ctx: Context): Promise<Result> {
                 fail("Too many incorrect codes. Sign in again.", 401);
             }
             fail("The verification code is incorrect or expired.", 422);
+        }
+        if (!user.email && pending.email) {
+            // The code proved the user owns this address: keep it on the account.
+            await query("UPDATE users SET email = $1 WHERE id = $2 AND (email IS NULL OR email = '')", [pending.email, user.id]);
+            user.email = pending.email;
         }
         delete session.data.pending_2fa;
         return { payload: await completeLogin(ctx, user) };
@@ -757,7 +786,9 @@ async function handle(ctx: Context): Promise<Result> {
         await ctx.throttle("2fa-send", 6, 60);
         const user = await userById(pending.user_id);
         if (!user) fail("Sign in again.", 401);
-        return { payload: { ok: true, destination: await issueCode(ctx, pending, user, pending.method, "sign-in") } };
+        const email = user.email || pending.email;
+        if (!email) fail("Enter your email address first.", 422);
+        return { payload: { ok: true, destination: await issueCode(ctx, pending, { ...user, email }, "email", "sign-in") } };
     }
 
     if (action === "auth/logout" && method === "POST") {
