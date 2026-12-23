@@ -4,8 +4,9 @@ import { env, isProduction } from "./env";
 /*
  * SMS and email delivery.
  *   SMS_DRIVER  = brevo | africastalking | twilio | log | none
- *   MAIL_DRIVER = brevo | log | none
+ *   MAIL_DRIVER = brevo | resend | log | none
  * The brevo drivers use Brevo's HTTP API with BREVO_API_KEY.
+ * The resend mail driver uses Resend's HTTP API with RESEND_API_KEY.
  * The "log" drivers print messages to the server log and are only honoured
  * outside production, so codes never end up in production logs.
  */
@@ -19,7 +20,7 @@ export function smsDriver(): string {
 export function mailDriver(): string {
     const driver = env("MAIL_DRIVER", "none").toLowerCase();
     if (driver === "log" && isProduction()) return "none";
-    return ["brevo", "log"].includes(driver) ? driver : "none";
+    return ["brevo", "resend", "log"].includes(driver) ? driver : "none";
 }
 
 export const smsAvailable = () => smsDriver() !== "none";
@@ -177,6 +178,9 @@ export async function sendEmail(to: string, subject: string, text: string): Prom
         case "brevo":
             await brevoEmail(to, cleanSubject, text);
             return;
+        case "resend":
+            await resendEmail(to, cleanSubject, text);
+            return;
     }
     throw new Error("Email sending is not configured. Set MAIL_DRIVER in the environment.");
 }
@@ -197,20 +201,43 @@ function brevoCall(path: string, body: unknown) {
 function mailSender(): { name: string; address: string } {
     const address = env("MAIL_FROM_ADDRESS");
     if (!isValidEmail(address)) {
-        throw new Error("Set MAIL_FROM_ADDRESS to a sender address verified in Brevo.");
+        throw new Error("Set MAIL_FROM_ADDRESS to a sender address verified with your mail provider.");
     }
     return { name: env("MAIL_FROM_NAME", "Le Prince Business Group").replace(/[\r\n"]/g, ""), address };
 }
 
+function emailHtml(text: string): string {
+    const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return `<p style="font-family:Arial,sans-serif;white-space:pre-line">${escaped}</p>`;
+}
+
+async function resendEmail(to: string, subject: string, text: string): Promise<void> {
+    const apiKey = env("RESEND_API_KEY");
+    if (apiKey === "") throw new Error("Resend is not configured. Set RESEND_API_KEY in the environment.");
+    const sender = mailSender();
+    const { status, json, raw } = await httpRequest("POST", "https://api.resend.com/emails", {
+        Authorization: "Bearer " + apiKey,
+        "Content-Type": "application/json",
+    }, JSON.stringify({
+        from: `${sender.name.slice(0, 70)} <${sender.address}>`,
+        to: [to],
+        subject,
+        text,
+        html: emailHtml(text),
+    }));
+    if (status >= 300) {
+        throw new Error("Email delivery failed: " + String(json?.message ?? raw.slice(0, 200)));
+    }
+}
+
 async function brevoEmail(to: string, subject: string, text: string): Promise<void> {
     const sender = mailSender();
-    const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const { status, json, raw } = await brevoCall("/v3/smtp/email", {
         sender: { name: sender.name.slice(0, 70), email: sender.address },
         to: [{ email: to }],
         subject,
         textContent: text,
-        htmlContent: `<p style="font-family:Arial,sans-serif;white-space:pre-line">${escaped}</p>`,
+        htmlContent: emailHtml(text),
     });
     if (status >= 300) {
         throw new Error("Email delivery failed: " + String(json?.message ?? raw.slice(0, 200)));

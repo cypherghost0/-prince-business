@@ -139,6 +139,18 @@
     };
 
     window.backendRequest = request;
+    // Ends the server session even while the page is closing (keepalive outlives the page).
+    // Waits for pending saves first so a quick switch away never loses a save.
+    window.backendEndSession = function () {
+        const send = () => fetch(`${apiUrl}?action=auth/logout`, {
+            method: "POST",
+            credentials: "same-origin",
+            keepalive: true,
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+            body: "{}"
+        }).catch(() => undefined);
+        return saveQueue.catch(() => undefined).then(send);
+    };
     window.backendHydrateApp = hydrateApp;
     window.backendSaveState = function (state) {
         // Signed out (for example on the sign-in screen): the server would refuse

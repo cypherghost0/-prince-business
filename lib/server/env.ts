@@ -32,8 +32,9 @@ export function isLocalEnvironment(): boolean {
     return !isVercelProduction() && env("APP_ENV", "production").toLowerCase() === "local";
 }
 
+/** Staff are always signed out after 2 minutes of inactivity; this is not configurable. */
 export function sessionIdleSeconds(): number {
-    return Math.max(60, Math.min(8 * 3600, envInt("SESSION_IDLE_MINUTES", 2) * 60));
+    return 120;
 }
 
 /**
