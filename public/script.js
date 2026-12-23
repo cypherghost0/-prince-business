@@ -9920,6 +9920,23 @@ function expireInactiveSession() {
 }
 
 
+let signedOutOnLeave = false;
+
+function endSessionOnLeave() {
+
+    if (!currentUser)
+        return;
+
+    currentUser = null;
+    signedOutOnLeave = true;
+    clearTimeout(inactivityTimer);
+    hideSessionExpiryWarning();
+    localStorage.removeItem("bar_current_user");
+    localStorage.removeItem(SESSION_LAST_ACTIVITY_KEY);
+    window.backendEndSession();
+}
+
+
 function setupInactivityTimeout() {
 
     if (!currentUser)
@@ -9933,10 +9950,16 @@ function setupInactivityTimeout() {
     window.addEventListener("touchstart", resetInactivityTimer);
     window.addEventListener("scroll", resetInactivityTimer, { passive: true });
 
+    // Leaving the app (switching tab or app, minimizing, closing) signs out at once.
     document.addEventListener("visibilitychange", () => {
-        if (!document.hidden)
+        if (document.hidden)
+            endSessionOnLeave();
+        else if (signedOutOnLeave)
+            location.reload();
+        else
             expireInactiveSession();
     });
+    window.addEventListener("pagehide", endSessionOnLeave);
 
     window.addEventListener("focus", expireInactiveSession);
 
