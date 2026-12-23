@@ -33,7 +33,7 @@ document.addEventListener("click", event => {
     event.preventDefault();
     const dataUrl = safePdfHref(link.dataset.pdf);
     if (!dataUrl) {
-        alert("This PDF file is not available.");
+        showToast("This PDF file is not available.", "error");
         return;
     }
     const binary = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
@@ -177,6 +177,201 @@ function todayKey() {
         .toISOString()
         .slice(0, 10);
 
+}
+
+
+/* ---------- Business time zone (Africa/Kigali unless APP_TIMEZONE says otherwise) ---------- */
+
+function businessTimeZone() {
+    return window.appConfig?.timeZone || "Africa/Kigali";
+}
+
+/** YYYY-MM-DD of a moment in the business time zone. */
+function businessDateKey(moment = new Date()) {
+    const parts = Object.fromEntries(
+        new Intl.DateTimeFormat("en-US", {
+            timeZone: businessTimeZone(), year: "numeric", month: "2-digit", day: "2-digit"
+        }).formatToParts(moment).map(part => [part.type, part.value])
+    );
+    return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+/** A sale's id is the Date.now() of the moment it was recorded. */
+function saleTimestamp(sale) {
+    const id = Number(sale && sale.id);
+    return Number.isFinite(id) && id > 1e12 && id < 1e13 ? id : null;
+}
+
+/** The business-time-zone day of a sale (older records without a timestamp keep their dateKey). */
+function saleDayKey(sale) {
+    const timestamp = saleTimestamp(sale);
+    return timestamp ? businessDateKey(new Date(timestamp)) : String((sale && sale.dateKey) || "");
+}
+
+/* ---------- Report date selection: a From-To range or several specific days ---------- */
+
+const MAX_REPORT_DAYS = 366;
+const reportDateFilters = {};
+
+function shiftDateKey(dateKey, days) {
+    const date = new Date(`${dateKey}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+}
+
+function formatDateKey(dateKey) {
+    const date = new Date(`${dateKey}T00:00:00Z`);
+    return Number.isNaN(date.getTime())
+        ? dateKey
+        : new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(date);
+}
+
+function reportDateField(filter, name) {
+    return filter.root.querySelector(`[data-field="${name}"]`);
+}
+
+function syncReportDateFilter(filter) {
+    filter.root.querySelectorAll("[data-mode]").forEach(button =>
+        button.setAttribute("aria-pressed", String(button.dataset.mode === filter.mode))
+    );
+    filter.root.querySelectorAll("[data-panel]").forEach(panel =>
+        panel.classList.toggle("hidden", panel.dataset.panel !== filter.mode)
+    );
+    reportDateField(filter, "chips").innerHTML = filter.dates.map(dateKey => `
+        <span class="report-date-chip">${safe(formatDateKey(dateKey))}<button type="button" data-date="${safe(dateKey)}" aria-label="Remove ${safe(formatDateKey(dateKey))}">×</button></span>
+    `).join("");
+}
+
+/**
+ * Wires a .report-date-filter once. On first use the range is set to today
+ * (business time zone) when defaultToday is true. Returns the filter state.
+ */
+function ensureReportDateFilter(id, onChange, defaultToday) {
+
+    if (reportDateFilters[id])
+        return reportDateFilters[id];
+
+    const root = document.getElementById(id);
+    if (!root)
+        return null;
+
+    const filter = { id, root, mode: "range", dates: [] };
+    reportDateFilters[id] = filter;
+
+    root.querySelectorAll("[data-mode]").forEach(button => button.addEventListener("click", () => {
+        filter.mode = button.dataset.mode;
+        syncReportDateFilter(filter);
+        onChange();
+    }));
+    reportDateField(filter, "from").addEventListener("change", onChange);
+    reportDateField(filter, "to").addEventListener("change", onChange);
+    reportDateField(filter, "pick").addEventListener("change", event => {
+        const value = event.target.value;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(value) && !filter.dates.includes(value)) {
+            filter.dates.push(value);
+            filter.dates.sort();
+        }
+        event.target.value = "";
+        syncReportDateFilter(filter);
+        onChange();
+    });
+    reportDateField(filter, "chips").addEventListener("click", event => {
+        const button = event.target.closest("button[data-date]");
+        if (!button)
+            return;
+        filter.dates = filter.dates.filter(dateKey => dateKey !== button.dataset.date);
+        syncReportDateFilter(filter);
+        onChange();
+    });
+
+    if (defaultToday)
+        setReportDateRange(id, businessDateKey(), businessDateKey());
+    syncReportDateFilter(filter);
+    return filter;
+}
+
+function setReportDateRange(id, from, to) {
+    const filter = reportDateFilters[id];
+    if (!filter)
+        return;
+    filter.mode = "range";
+    filter.dates = [];
+    reportDateField(filter, "from").value = from;
+    reportDateField(filter, "to").value = to;
+    syncReportDateFilter(filter);
+}
+
+/**
+ * The selected days, oldest first. days is null when nothing is selected and
+ * allowAll is true (every date). error explains an invalid selection.
+ */
+function readReportDateFilter(id, allowAll = false) {
+
+    const filter = reportDateFilters[id];
+    let result;
+
+    if (!filter) {
+        result = { days: [], error: "" };
+    } else if (filter.mode === "dates") {
+        result = filter.dates.length
+            ? { days: filter.dates.slice(), error: "" }
+            : allowAll ? { days: null, error: "" } : { days: [], error: "Add at least one date." };
+    } else {
+        const from = reportDateField(filter, "from").value;
+        const to = reportDateField(filter, "to").value;
+        if (!from && !to) {
+            result = allowAll ? { days: null, error: "" } : { days: [], error: "Choose a From and To date." };
+        } else {
+            const start = from || to;
+            const end = to || from;
+            if (start > end) {
+                result = { days: [], error: "The From date must be on or before the To date." };
+            } else {
+                const days = [];
+                for (let day = start; day <= end && days.length <= MAX_REPORT_DAYS; day = shiftDateKey(day, 1))
+                    days.push(day);
+                result = days.length > MAX_REPORT_DAYS
+                    ? { days: [], error: `Choose a range of up to ${MAX_REPORT_DAYS} days.` }
+                    : { days, error: "" };
+            }
+        }
+    }
+
+    if (filter) {
+        const errorElement = reportDateField(filter, "error");
+        errorElement.textContent = result.error;
+        errorElement.classList.toggle("hidden", !result.error);
+    }
+    return result;
+}
+
+/** Per-day rows plus a combined total row. rows: [{ date, cells: [html, ...] }], totals: [html, ...]. */
+function renderDayBreakdown(tbodyId, rows, totals, emptyText) {
+    const tbody = document.getElementById(tbodyId);
+    if (!tbody)
+        return;
+    const columnCount = totals.length + 1;
+    tbody.innerHTML = rows.length
+        ? rows.map(row => `
+            <tr>
+                <td>${safe(formatDateKey(row.date))}</td>
+                ${row.cells.map(cell => `<td>${cell}</td>`).join("")}
+            </tr>
+        `).join("") + (rows.length > 1 ? `
+            <tr class="report-day-total">
+                <td><strong>Total (${rows.length} days)</strong></td>
+                ${totals.map(cell => `<td><strong>${cell}</strong></td>`).join("")}
+            </tr>
+        ` : "")
+        : `<tr><td colspan="${columnCount}" class="activity-empty">${safe(emptyText)}</td></tr>`;
+}
+
+
+function saleTimeLabel(sale) {
+    const timestamp = saleTimestamp(sale);
+    return timestamp
+        ? new Intl.DateTimeFormat("en-GB", { timeZone: businessTimeZone(), hour: "2-digit", minute: "2-digit" }).format(new Date(timestamp))
+        : String(sale.date || "-");
 }
 
 
@@ -430,15 +625,42 @@ function showTwoFactorStep(method, destination) {
     document.getElementById("loginCredentialsStep").classList.add("hidden");
     document.getElementById("twoFactorStep").classList.remove("hidden");
     document.getElementById("twoFactorResend").classList.toggle("hidden", method === "totp");
+    if (method !== "totp")
+        startResendCooldown();
     document.getElementById("twoFactorHint").textContent = method === "totp"
         ? "Enter the 6-digit code from your authenticator app."
-        : `We sent a 6-digit code by ${method === "sms" ? "SMS" : "email"} to ${destination}.`;
+        : method === "sms"
+            ? `We sent a 6-digit code by SMS to ${destination}.`
+            : `We sent a 6-digit code by email to ${destination}. Check your spam folder if it does not arrive within a minute.`;
     const input = document.getElementById("twoFactorCode");
     input.value = "";
     input.focus();
 }
 
+let resendCooldownTimer = null;
+
+/* The server accepts a new code request only 30 seconds after the last one. */
+function startResendCooldown(seconds = 30) {
+    const button = document.getElementById("twoFactorResend");
+    clearInterval(resendCooldownTimer);
+    let remaining = seconds;
+    const tick = () => {
+        if (remaining <= 0) {
+            clearInterval(resendCooldownTimer);
+            button.disabled = false;
+            button.textContent = "Send a new code";
+            return;
+        }
+        button.disabled = true;
+        button.textContent = `Send a new code (${remaining}s)`;
+        remaining -= 1;
+    };
+    tick();
+    resendCooldownTimer = setInterval(tick, 1000);
+}
+
 function cancelTwoFactorStep() {
+    clearInterval(resendCooldownTimer);
     twoFactorLoginMethod = "";
     document.getElementById("twoFactorStep").classList.add("hidden");
     document.getElementById("loginCredentialsStep").classList.remove("hidden");
@@ -463,9 +685,9 @@ async function verifyTwoFactorLogin(event) {
         showLoginMessage("");
         await finishSignIn(result);
     } catch (error) {
-        showLoginMessage(error.message);
         if (error.status === 401)
             cancelTwoFactorStep();
+        showLoginMessage(error.message);
     } finally {
         setButtonLoading(button, false);
     }
@@ -476,13 +698,14 @@ async function resendTwoFactorCode() {
     setButtonLoading(button, true, "Sending…");
     try {
         const result = await window.backendRequest("auth/2fa/resend", { method: "POST", body: {} });
+        setButtonLoading(button, false);
         showLoginMessage(`A new code was sent to ${result.destination}.`, "success");
+        startResendCooldown();
     } catch (error) {
-        showLoginMessage(error.message);
+        setButtonLoading(button, false);
         if (error.status === 401)
             cancelTwoFactorStep();
-    } finally {
-        setButtonLoading(button, false);
+        showLoginMessage(error.message);
     }
 }
 
@@ -506,7 +729,7 @@ document.getElementById("registrationImage").addEventListener("change", function
     if (!image)
         return;
     if (image.type !== "image/jpeg" || image.size > 1_200_000) {
-        alert("Choose a JPG/JPEG profile photo no larger than 1.2 MB.");
+        showToast("Choose a JPG/JPEG profile photo no larger than 1.2 MB.", "error");
         event.target.value = "";
         return;
     }
@@ -515,7 +738,7 @@ document.getElementById("registrationImage").addEventListener("change", function
         .then(data => {
             document.getElementById("registrationImagePreview").src = data;
         })
-        .catch(error => alert(error.message));
+        .catch(error => showToast(error.message, "error"));
 });
 
 document.getElementById("registrationForm").addEventListener("submit", async function (event) {
@@ -526,22 +749,22 @@ document.getElementById("registrationForm").addEventListener("submit", async fun
     const nationalId = document.getElementById("registrationNationalId").files[0];
 
     if (!image || image.type !== "image/jpeg" || image.size > 1_200_000) {
-        alert("Choose a JPG/JPEG profile photo no larger than 1.2 MB.");
+        showToast("Choose a JPG/JPEG profile photo no larger than 1.2 MB.", "error");
         return;
     }
     if (!nationalId ||
         (nationalId.type !== "application/pdf" || nationalId.size > 1_500_000)) {
-        alert("Choose a valid National ID PDF no larger than 1.5 MB.");
+        showToast("Choose a valid National ID PDF no larger than 1.5 MB.", "error");
         return;
     }
     const password = document.getElementById("registrationPassword").value;
     const passwordConfirm = document.getElementById("registrationPasswordConfirm").value;
     if (!isStrongPassword(password)) {
-        alert("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.");
+        showToast("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.", "error");
         return;
     }
     if (password !== passwordConfirm) {
-        alert("Passwords do not match.");
+        showToast("Passwords do not match.", "error");
         return;
     }
 
@@ -571,7 +794,7 @@ document.getElementById("registrationForm").addEventListener("submit", async fun
     if (!profile.name || !profile.phone || !profile.fatherName || !profile.fatherPhone ||
         !profile.motherName || !profile.motherPhone || !profile.username ||
         Object.values(addressParts).some(part => !part)) {
-        alert("Please complete all required fields.");
+        showToast("Please complete all required fields.", "error");
         return;
     }
 
@@ -590,9 +813,9 @@ document.getElementById("registrationForm").addEventListener("submit", async fun
             body: { profile, password }
         });
         closeRegistrationModal();
-        alert("Your account request was sent to IT for approval.");
+        showToast("Your account request was sent to IT for approval.", "success");
     } catch (error) {
-        alert(error.message || "The account request could not be submitted.");
+        showToast(error.message || "The account request could not be submitted.", "error");
     } finally {
         submitButton.disabled = false;
     }
@@ -645,9 +868,9 @@ document.getElementById("forgotPasswordForm").addEventListener("submit", async f
             body: { username }
         });
         closeForgotPasswordModal();
-        alert("If the username belongs to an active account, a password-reset request has been sent to IT for review.");
+        showToast("If the username belongs to an active account, a password-reset request has been sent to IT for review.", "success");
     } catch (error) {
-        alert(error.message || "The password-reset request could not be submitted.");
+        showToast(error.message || "The password-reset request could not be submitted.", "error");
     } finally {
         submitButton.disabled = false;
     }
@@ -1212,7 +1435,7 @@ function showPage(pageId) {
         return;
 
     if (pageId === "settingsPage" && (!currentUser || currentUser.role !== "IT")) {
-        alert("Only the IT System Manager can edit business and receipt settings.");
+        showToast("Only the IT System Manager can edit business and receipt settings.", "error");
         return;
     }
 
@@ -1459,9 +1682,6 @@ function showPage(pageId) {
     if (pageId === "cashierDailyPage") {
         if (!currentUser || !salesInventoryRoles.includes(currentUser.role))
             return;
-        const dateInput = document.getElementById("cashierActivityDate");
-        if (dateInput && !dateInput.value)
-            dateInput.value = todayKey();
         renderCashierDailyActivity();
     }
 
@@ -1560,7 +1780,7 @@ document.getElementById("profileImage").addEventListener("change", function () {
         return;
 
     if (file.type !== "image/jpeg") {
-        alert("Only JPG/JPEG images are allowed.");
+        showToast("Only JPG/JPEG images are allowed.", "error");
         this.value = "";
         return;
     }
@@ -1582,12 +1802,12 @@ document.getElementById("profileForm").addEventListener("submit", async function
     const email = document.getElementById("profileEmail").value.trim();
 
     if (!phone) {
-        alert("Please enter your phone number.");
+        showToast("Please enter your phone number.", "error");
         return;
     }
 
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        alert("Enter a valid email address or leave it empty.");
+        showToast("Enter a valid email address or leave it empty.", "error");
         return;
     }
 
@@ -1623,7 +1843,7 @@ document.getElementById("profileForm").addEventListener("submit", async function
         closeProfileModal();
         showToast("Your profile was updated.");
     } catch (error) {
-        alert(error.message || "The profile could not be updated. Please try again.");
+        showToast(error.message || "The profile could not be updated. Please try again.", "error");
     } finally {
         setButtonLoading(submitButton, false);
     }
@@ -1636,7 +1856,7 @@ document.getElementById("profileForm").addEventListener("submit", async function
 
 function openWorkerModal() {
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can create user accounts.");
+        showToast("Only the IT System Manager can create user accounts.", "error");
         return;
     }
 
@@ -1709,9 +1929,8 @@ document
 
             if (!allowed.includes(file.type)) {
 
-                alert(
-                    "Only JPG/JPEG images are allowed."
-                );
+                showToast(
+                    "Only JPG/JPEG images are allowed.", "error");
 
                 event.target.value = "";
 
@@ -1755,7 +1974,7 @@ document
             event.preventDefault();
 
             if (!currentUser || currentUser.role !== "IT") {
-                alert("Only the IT System Manager can create user accounts.");
+                showToast("Only the IT System Manager can create user accounts.", "error");
                 return;
             }
 
@@ -1766,39 +1985,39 @@ document
             const businessOwner = role === "BUSINESS OWNER";
             const capitalContractRequired = role !== "IT" && role !== "BUSINESS OWNER";
             if (!image) {
-                alert("Profile image is required.");
+                showToast("Profile image is required.", "error");
                 return;
             }
 
             if (image.type !== "image/jpeg") {
-                alert("Only JPG/JPEG images are allowed.");
+                showToast("Only JPG/JPEG images are allowed.", "error");
                 return;
             }
 
             if (!businessOwner && !nationalId) {
-                alert("National ID PDF is required.");
+                showToast("National ID PDF is required.", "error");
                 return;
             }
 
             if (nationalId && nationalId.type !== "application/pdf") {
-                alert("Only PDF files are allowed for the national ID.");
+                showToast("Only PDF files are allowed for the national ID.", "error");
                 return;
             }
 
             if (capitalContractRequired && !capitalContract) {
-                alert("Capital contract PDF is required.");
+                showToast("Capital contract PDF is required.", "error");
                 return;
             }
 
             if (capitalContract && capitalContract.type !== "application/pdf") {
-                alert("Only PDF files are allowed for the capital contract.");
+                showToast("Only PDF files are allowed for the capital contract.", "error");
                 return;
             }
 
             if (image.size > 1200000 ||
                 (nationalId && nationalId.size > 1500000) ||
                 (capitalContract && capitalContract.size > 1500000)) {
-                alert("Profile images must be at most 1.2 MB and PDF documents at most 1.5 MB each.");
+                showToast("Profile images must be at most 1.2 MB and PDF documents at most 1.5 MB each.", "error");
                 return;
             }
 
@@ -1806,12 +2025,12 @@ document
             const passwordConfirm = document.getElementById("workerPasswordConfirm").value;
 
             if (!isStrongPassword(password)) {
-                alert("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.");
+                showToast("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.", "error");
                 return;
             }
 
             if (password !== passwordConfirm) {
-                alert("Passwords do not match.");
+                showToast("Passwords do not match.", "error");
                 return;
             }
 
@@ -1835,7 +2054,7 @@ document
 
             if (!name || !phone || !address || !username || !role ||
                 !fatherName || !fatherPhone || !motherName || !motherPhone || !gender) {
-                alert("Please complete all required fields.");
+                showToast("Please complete all required fields.", "error");
                 return;
             }
 
@@ -1845,7 +2064,7 @@ document
                 defaultUsers.some(user => user.username && user.username.toLowerCase() === normalizedUsername);
 
             if (exists) {
-                alert("Username already exists.");
+                showToast("Username already exists.", "error");
                 return;
             }
 
@@ -1887,9 +2106,9 @@ document
                 renderWorkers();
                 renderUsers();
                 updateDashboard();
-                alert("User account created successfully.");
+                showToast("User account created successfully.", "success");
             } catch (error) {
-                alert(error.message || "The profile files could not be read. Please try again.");
+                showToast(error.message || "The profile files could not be read. Please try again.", "error");
             }
         }
     );
@@ -2096,11 +2315,11 @@ async function deleteWorker(id) {
         return;
 
     if (isProtectedAccount(worker)) {
-        alert("Business Owner and IT accounts cannot be deleted.");
+        showToast("Business Owner and IT accounts cannot be deleted.", "error");
         return;
     }
 
-    if (!confirm(`Permanently delete ${worker.name}'s account and related security data, requests, startup materials, and personal stock? Remaining stock will return to Stock Manager inventory. Sales and daily reports will be retained with the account holder anonymized.`))
+    if (!(await confirmDialog(`Permanently delete ${worker.name}'s account and related security data, requests, startup materials, and personal stock? Remaining stock will return to Stock Manager inventory. Sales and daily reports will be retained with the account holder anonymized.`, { title: "Delete account?", confirmLabel: "Delete account", danger: true })))
         return;
 
     try {
@@ -2108,7 +2327,7 @@ async function deleteWorker(id) {
             method: "DELETE"
         });
     } catch (error) {
-        alert(error.message);
+        showToast(error.message, "error");
         return;
     }
 
@@ -2366,17 +2585,17 @@ document
         );
 
         if (!name || !Number.isFinite(price) || price <= 0 || !Number.isInteger(quantity) || quantity < 0) {
-            alert("Enter a product name, a selling price greater than zero, and a whole-number quantity of zero or more.");
+            showToast("Enter a product name, a selling price greater than zero, and a whole-number quantity of zero or more.", "error");
             return;
         }
 
         if (!centralProduct || isCashierOrJibuRegisteredProduct(centralProduct)) {
-            alert("Select a valid central stock product that is not registered by a Cashier or JIBU account.");
+            showToast("Select a valid central stock product that is not registered by a Cashier or JIBU account.", "error");
             return;
         }
 
         if (duplicate) {
-            alert("You already have a product with this name in your own stock.");
+            showToast("You already have a product with this name in your own stock.", "error");
             return;
         }
 
@@ -2445,7 +2664,7 @@ document
         }
 
         if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-            alert("Choose an image no larger than 1 MB.");
+            showToast("Choose an image no larger than 1 MB.", "error");
             this.value = "";
             preview.removeAttribute("src");
             preview.classList.add("hidden");
@@ -2472,17 +2691,17 @@ document
         const quantity = Number(document.getElementById("jibuProductQuantity").value);
 
         if (!file || !file.type.startsWith("image/") || file.size > 1024 * 1024) {
-            alert("Choose a product image no larger than 1 MB.");
+            showToast("Choose a product image no larger than 1 MB.", "error");
             return;
         }
 
         if (!name || !Number.isFinite(proposedPrice) || proposedPrice <= 0 || !Number.isInteger(quantity) || quantity <= 0) {
-            alert("Enter a product name, a valid proposed price, and a whole-number quantity greater than zero.");
+            showToast("Enter a product name, a valid proposed price, and a whole-number quantity greater than zero.", "error");
             return;
         }
 
         if (products.some(product => product.name.toLowerCase() === name.toLowerCase())) {
-            alert("A product with this name already exists. Request stock for the existing product instead.");
+            showToast("A product with this name already exists. Request stock for the existing product instead.", "error");
             return;
         }
 
@@ -2535,7 +2754,7 @@ document
             renderOwnerStock();
             renderStockStatus();
             updateDashboard();
-            alert("Product registered. Stock will be added to your inventory only after Stock Manager approval.");
+            showToast("Product registered. Stock will be added to your inventory only after Stock Manager approval.", "success");
         };
         reader.readAsDataURL(file);
     });
@@ -2571,12 +2790,12 @@ document
             .value
             .trim();
         if (!name) {
-            alert("Enter a product name.");
+            showToast("Enter a product name.", "error");
             return;
         }
 
         if (products.some(product => product.name.toLowerCase() === name.toLowerCase())) {
-            alert("A product with this name already exists.");
+            showToast("A product with this name already exists.", "error");
             return;
         }
 
@@ -2622,7 +2841,7 @@ document
             event.preventDefault();
 
             if (!currentUser || currentUser.role !== "STOCK") {
-                alert("Only the Stock Manager can create products or set their prices.");
+                showToast("Only the Stock Manager can create products or set their prices.", "error");
                 return;
             }
 
@@ -2692,9 +2911,8 @@ document
             updateDashboard();
 
 
-            alert(
-                "Product added successfully."
-            );
+            showToast(
+                "Product added successfully.", "success");
 
         }
     );
@@ -2877,31 +3095,31 @@ function updateStockProfitCalculator() {
 
 async function submitStockProfitReport() {
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can submit product profit reports.");
+        showToast("Only the Stock Manager can submit product profit reports.", "error");
         return;
     }
 
     const lines = document.getElementById("profitProductLines");
     const rows = lines ? Array.from(lines.querySelectorAll(".profit-product-line")) : [];
     if (!rows.length) {
-        alert("Add at least one product before submitting the report.");
+        showToast("Add at least one product before submitting the report.", "error");
         return;
     }
 
     const receipt = document.getElementById("profitPurchaseReceipt").files[0];
     if (!receipt) {
-        alert("Upload the purchased product receipt PDF before submitting.");
+        showToast("Upload the purchased product receipt PDF before submitting.", "error");
         return;
     }
     if (receipt.type !== "application/pdf") {
-        alert("The purchased product receipt must be a PDF file.");
+        showToast("The purchased product receipt must be a PDF file.", "error");
         return;
     }
 
     const items = [];
     const selectedIds = rows.map(row => row.querySelector(".profit-product-select").value).filter(Boolean);
     if (new Set(selectedIds).size !== selectedIds.length) {
-        alert("Each product can only be included once in a report.");
+        showToast("Each product can only be included once in a report.", "error");
         return;
     }
 
@@ -2916,7 +3134,7 @@ async function submitStockProfitReport() {
         if (!product || !Number.isInteger(quantity) || quantity <= 0 ||
             purchaseInput === "" || !Number.isFinite(purchaseUnit) || purchaseUnit < 0 ||
             !Number.isFinite(saleUnit) || saleUnit <= 0) {
-            alert("Select a priced product, enter a valid purchase quantity, and provide its purchase cost.");
+            showToast("Select a priced product, enter a valid purchase quantity, and provide its purchase cost.", "error");
             return;
         }
 
@@ -2938,7 +3156,7 @@ async function submitStockProfitReport() {
     try {
         receiptData = await readFileAsDataUrl(receipt);
     } catch (error) {
-        alert(error.message || "The purchase receipt could not be read.");
+        showToast(error.message || "The purchase receipt could not be read.", "error");
         return;
     }
 
@@ -2962,7 +3180,7 @@ async function submitStockProfitReport() {
 
     document.getElementById("profitPurchaseReceipt").value = "";
     updateStockProfitCalculator();
-    alert("Product profit report and purchase receipt submitted to the Business Owner.");
+    showToast("Product profit report and purchase receipt submitted to the Business Owner.", "success");
 }
 
 function renderStockProfitReports() {
@@ -3288,7 +3506,7 @@ function renderOwnerStock() {
 function exportOwnerStockToExcel() {
 
     if (!currentUser || currentUser.role !== "OWNER") {
-        alert("Only the Business Owner can export the stock report.");
+        showToast("Only the Business Owner can export the stock report.", "error");
         return;
     }
 
@@ -3309,7 +3527,7 @@ function exportOwnerStockToExcel() {
 function exportStockManagerInventoryToExcel() {
 
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can export the inventory report.");
+        showToast("Only the Stock Manager can export the inventory report.", "error");
         return;
     }
 
@@ -3321,7 +3539,7 @@ function exportStockManagerInventoryToExcel() {
 function exportCashierInventoryToExcel() {
 
     if (!currentUser || currentUser.role !== "CASHIER") {
-        alert("Only the Cashier can export this inventory report.");
+        showToast("Only the Cashier can export this inventory report.", "error");
         return;
     }
 
@@ -3407,7 +3625,7 @@ function downloadInventoryExcel(inventory, filenamePrefix) {
    STOCK ADD
 ========================================================= */
 
-function increaseStock(id) {
+async function increaseStock(id) {
 
     const product =
         products.find(
@@ -3419,20 +3637,18 @@ function increaseStock(id) {
         return;
 
 
-    const amount =
-        Number(
-            prompt(
-                "How many products do you want to add?"
-            )
-        );
+    const result = await formDialog({
+        title: `Add stock: ${product.name}`,
+        message: `Current quantity: ${product.quantity}.`,
+        fields: [{ name: "amount", label: "Quantity to add", type: "number", inputMode: "numeric", min: 1, step: 1 }],
+        confirmLabel: "Add stock",
+        validate: values => positiveWholeNumberError(values.amount)
+    });
 
-
-    if (
-        !Number.isFinite(amount) ||
-        amount <= 0
-    )
+    if (!result)
         return;
 
+    const amount = Number(result.amount);
 
     product.quantity += amount;
 
@@ -3452,7 +3668,7 @@ function increaseStock(id) {
    STOCK DECREASE
 ========================================================= */
 
-function decreaseStock(id) {
+async function decreaseStock(id) {
 
     const product =
         products.find(
@@ -3464,31 +3680,19 @@ function decreaseStock(id) {
         return;
 
 
-    const amount =
-        Number(
-            prompt(
-                "How many products do you want to remove?"
-            )
-        );
+    const result = await formDialog({
+        title: `Remove stock: ${product.name}`,
+        message: `Current quantity: ${product.quantity}.`,
+        fields: [{ name: "amount", label: "Quantity to remove", type: "number", inputMode: "numeric", min: 1, max: product.quantity, step: 1 }],
+        confirmLabel: "Remove stock",
+        validate: values => positiveWholeNumberError(values.amount) ||
+            (Number(values.amount) > product.quantity ? `You cannot remove more than the ${product.quantity} in stock.` : null)
+    });
 
-
-    if (
-        !Number.isFinite(amount) ||
-        amount <= 0
-    )
+    if (!result)
         return;
 
-
-    if (amount > product.quantity) {
-
-        alert(
-            "You cannot remove more than available stock."
-        );
-
-        return;
-
-    }
-
+    const amount = Number(result.amount);
 
     product.quantity -= amount;
 
@@ -3503,10 +3707,10 @@ function decreaseStock(id) {
    EDIT PRODUCT
 ========================================================= */
 
-function editProduct(id) {
+async function editProduct(id) {
 
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can change product prices.");
+        showToast("Only the Stock Manager can change product prices.", "error");
         return;
     }
 
@@ -3520,45 +3724,31 @@ function editProduct(id) {
         return;
 
 
-    const newName =
-        prompt(
-            "Product name:",
-            product.name
-        );
+    const result = await formDialog({
+        title: "Edit product",
+        fields: [
+            { name: "name", label: "Product name", value: product.name, maxLength: 120 },
+            { name: "price", label: "Selling price (RWF)", type: "number", inputMode: "decimal", min: 0, step: "any", value: String(product.price ?? "") }
+        ],
+        confirmLabel: "Save changes",
+        validate: values => {
+            if (!values.name)
+                return "Enter a product name.";
+            const price = Number(values.price);
+            if (values.price === "" || !Number.isFinite(price) || price < 0)
+                return "Enter a valid price of zero or more.";
+            return null;
+        }
+    });
 
-
-    if (newName === null)
+    if (!result)
         return;
-
-
-    const newPrice =
-        Number(
-            prompt(
-                "Product price:",
-                product.price
-            )
-        );
-
-
-    if (
-        !Number.isFinite(newPrice) ||
-        newPrice < 0
-    ) {
-
-        alert(
-            "Invalid price."
-        );
-
-        return;
-
-    }
-
 
     product.name =
-        newName.trim();
+        result.name;
 
     product.price =
-        newPrice;
+        Number(result.price);
 
     product.priceSet =
         true;
@@ -3575,13 +3765,9 @@ function editProduct(id) {
    REMOVE PRODUCT
 ========================================================= */
 
-function removeProduct(id) {
+async function removeProduct(id) {
 
-    if (
-        !confirm(
-            "Delete this product?"
-        )
-    )
+    if (!(await confirmDialog("This product will be removed from the catalog.", { title: "Delete this product?", confirmLabel: "Delete product", danger: true })))
         return;
 
 
@@ -3598,24 +3784,24 @@ function removeProduct(id) {
 }
 
 
-function removeAllProducts() {
+async function removeAllProducts() {
 
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can remove all products.");
+        showToast("Only the Stock Manager can remove all products.", "error");
         return;
     }
 
     if (!products.length && !Object.keys(cashierInventories).length)
         return;
 
-    if (!confirm("Delete all saved products and distributed stock? This cannot be undone."))
+    if (!(await confirmDialog("All saved products and distributed stock will be deleted. This cannot be undone.", { title: "Delete all products?", confirmLabel: "Delete everything", danger: true })))
         return;
 
     products = [];
     cashierInventories = {};
     saveAllData();
     refreshStockPages();
-    alert("All saved products have been deleted.");
+    showToast("All saved products have been deleted.", "success");
 
 }
 
@@ -3948,9 +4134,8 @@ function addProductToSale() {
 
     if (!id) {
 
-        alert(
-            "Please select a product."
-        );
+        showToast(
+            "Please select a product.", "error");
 
         return;
 
@@ -3972,9 +4157,8 @@ function addProductToSale() {
         quantity > product.quantity
     ) {
 
-        alert(
-            "Invalid quantity."
-        );
+        showToast(
+            "Invalid quantity.", "error");
 
         return;
 
@@ -3995,9 +4179,8 @@ function addProductToSale() {
             product.quantity
         ) {
 
-            alert(
-                "Not enough stock."
-            );
+            showToast(
+                "Not enough stock.", "error");
 
             return;
 
@@ -4263,7 +4446,7 @@ async function completeSale() {
         return;
 
     if (cart.length === 0) {
-        alert("Please add products to the sale.");
+        showToast("Please add products to the sale.", "error");
         return;
     }
 
@@ -4278,12 +4461,12 @@ async function completeSale() {
         const phone = document.getElementById("momoPhone").value.trim() || customerPhone;
         const provider = document.getElementById("momoProvider").value;
         if (!/^\+?[0-9 ]{9,16}$/.test(phone)) {
-            alert("Enter the customer’s mobile-money number, for example 0788123456.");
+            showToast("Enter the customer’s mobile-money number, for example 0788123456.", "error");
             document.getElementById("momoPhone").focus();
             return;
         }
         if (!Number.isInteger(total) || total < 1) {
-            alert("Mobile-money payments must be a whole amount.");
+            showToast("Mobile-money payments must be a whole amount.", "error");
             return;
         }
 
@@ -4293,8 +4476,8 @@ async function completeSale() {
             if (!payment)
                 return;
             if (!cartIsAvailable()) {
-                alert("The payment was received, but stock changed while waiting. Ask the Business Owner to reconcile payment " +
-                    String(payment.depositId).slice(0, 8).toUpperCase() + ".");
+                showToast("The payment was received, but stock changed while waiting. Ask the Business Owner to reconcile payment " +
+                    String(payment.depositId).slice(0, 8).toUpperCase() + ".", "warning");
                 return;
             }
             await recordSale({
@@ -4313,7 +4496,7 @@ async function completeSale() {
 
     const paid = Number(document.getElementById("amountPaid").value);
     if (!Number.isFinite(paid) || paid < total) {
-        alert("Amount paid is not enough.");
+        showToast("Amount paid is not enough.", "error");
         return;
     }
 
@@ -4333,7 +4516,7 @@ function cartIsAvailable() {
         return !product || product.quantity < item.quantity;
     });
     if (unavailableItem) {
-        alert(`Not enough personal stock for ${unavailableItem.name}.`);
+        showToast(`Not enough personal stock for ${unavailableItem.name}.`, "error");
         return false;
     }
     return true;
@@ -4493,8 +4676,11 @@ function collectMobileMoney(amount, phone, provider) {
             setPaymentDialog("waiting", "Checking payment…", "Asking the provider for the latest status.");
             poll();
         };
-        cancelButton.onclick = () => {
-            if (depositId && !confirm("Stop waiting? If the customer approves later, the money is still received and appears under Mobile Money, but this sale will not be recorded."))
+        cancelButton.onclick = async () => {
+            if (depositId && !(await confirmDialog("If the customer approves later, the money is still received and appears under Mobile Money, but this sale will not be recorded.", { title: "Stop waiting for payment?", confirmLabel: "Stop waiting", cancelLabel: "Keep waiting" })))
+                return;
+            // The payment may have finished while the dialog was open.
+            if (stopped)
                 return;
             finish(null);
         };
@@ -4580,24 +4766,218 @@ function filterPaymentsTable() {
    TOASTS
 ========================================================= */
 
+const MAX_TOASTS = 4;
+
 function showToast(message, type = "success") {
     let region = document.getElementById("toastRegion");
     if (!region) {
         region = document.createElement("div");
         region.id = "toastRegion";
         region.className = "toast-region";
-        region.setAttribute("aria-live", "polite");
         document.body.appendChild(region);
+    }
+    const text = String(message ?? "");
+    // Show the same message once, even if it is triggered repeatedly.
+    for (const existing of region.querySelectorAll(".toast:not(.leaving)")) {
+        if (existing.dataset.message === text && existing.classList.contains(type))
+            existing.remove();
     }
     const toast = document.createElement("div");
     toast.className = `toast ${type}`;
-    toast.textContent = message;
-    region.appendChild(toast);
-    setTimeout(() => {
+    toast.dataset.message = text;
+    toast.textContent = text;
+    // Errors and warnings interrupt screen readers; confirmations wait their turn.
+    toast.setAttribute("role", type === "success" ? "status" : "alert");
+    toast.title = "Click to dismiss";
+
+    const dismiss = () => {
+        if (toast.classList.contains("leaving"))
+            return;
+        clearTimeout(timer);
         toast.classList.add("leaving");
         toast.addEventListener("animationend", () => toast.remove(), { once: true });
         setTimeout(() => toast.remove(), 600);
-    }, 3800);
+    };
+    toast.addEventListener("click", dismiss);
+
+    region.appendChild(toast);
+    const visible = region.querySelectorAll(".toast:not(.leaving)");
+    for (let i = 0; i < visible.length - MAX_TOASTS; i++)
+        visible[i].remove();
+
+    // Long messages and problems stay up longer so they can be read.
+    const base = type === "success" ? 3800 : 6000;
+    let timer = setTimeout(dismiss, Math.min(12000, base + text.length * 40));
+    toast.addEventListener("mouseenter", () => clearTimeout(timer));
+    toast.addEventListener("mouseleave", () => {
+        clearTimeout(timer);
+        timer = setTimeout(dismiss, 2500);
+    });
+}
+
+/* =========================================================
+   IN-APP DIALOGS
+   Replacements for window.confirm() and window.prompt().
+========================================================= */
+
+let dialogCount = 0;
+
+/**
+ * Opens a dialog with optional input fields. Resolves with an object of the
+ * trimmed field values when submitted, or null on Cancel, Escape or a click
+ * outside. validate(values) may return an error message to keep it open.
+ *
+ * Field: { name, label, type, value, inputMode, autocomplete, min, max, step, maxLength }
+ */
+function formDialog(options = {}) {
+    const {
+        title = "Are you sure?",
+        message = "",
+        fields = [],
+        confirmLabel = "Confirm",
+        cancelLabel = "Cancel",
+        danger = false,
+        validate = null
+    } = options;
+    const id = `appDialog${++dialogCount}`;
+
+    return new Promise(resolve => {
+        const previousFocus = document.activeElement;
+        const modal = document.createElement("div");
+        modal.className = "modal app-dialog-modal";
+
+        const form = document.createElement("form");
+        form.className = "modal-content app-dialog";
+        form.noValidate = true;
+        form.setAttribute("role", fields.length ? "dialog" : "alertdialog");
+        form.setAttribute("aria-modal", "true");
+        form.setAttribute("aria-labelledby", `${id}Title`);
+
+        const heading = document.createElement("h2");
+        heading.id = `${id}Title`;
+        heading.textContent = title;
+        form.appendChild(heading);
+
+        if (message) {
+            const text = document.createElement("p");
+            text.id = `${id}Message`;
+            text.textContent = message;
+            form.setAttribute("aria-describedby", text.id);
+            form.appendChild(text);
+        }
+
+        const inputs = fields.map((field, index) => {
+            const label = document.createElement("label");
+            label.htmlFor = `${id}Field${index}`;
+            label.textContent = field.label;
+            const input = document.createElement("input");
+            input.id = label.htmlFor;
+            input.name = field.name;
+            input.type = field.type || "text";
+            input.value = field.value ?? "";
+            input.autocomplete = field.autocomplete || "off";
+            for (const attribute of ["inputMode", "min", "max", "step", "maxLength"]) {
+                if (field[attribute] !== undefined)
+                    input[attribute] = field[attribute];
+            }
+            form.append(label, input);
+            return input;
+        });
+
+        const error = document.createElement("p");
+        error.className = "form-message error hidden";
+        error.setAttribute("role", "alert");
+        form.appendChild(error);
+
+        const actions = document.createElement("div");
+        actions.className = "modal-actions";
+        const cancelButton = document.createElement("button");
+        cancelButton.type = "button";
+        cancelButton.className = "secondary-button";
+        cancelButton.textContent = cancelLabel;
+        const confirmButton = document.createElement("button");
+        confirmButton.type = "submit";
+        confirmButton.className = danger ? "danger-button" : "primary-button";
+        confirmButton.textContent = confirmLabel;
+        actions.append(cancelButton, confirmButton);
+        form.appendChild(actions);
+        modal.appendChild(form);
+
+        let settled = false;
+        const close = result => {
+            if (settled)
+                return;
+            settled = true;
+            document.removeEventListener("keydown", onKeydown, true);
+            modal.remove();
+            if (previousFocus && document.contains(previousFocus))
+                previousFocus.focus();
+            resolve(result);
+        };
+        const onKeydown = event => {
+            // Only the topmost dialog reacts.
+            const open = document.querySelectorAll(".app-dialog-modal");
+            if (modal !== open[open.length - 1])
+                return;
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                close(null);
+            } else if (event.key === "Tab") {
+                // Keep focus inside the dialog.
+                const focusable = [...inputs, cancelButton, confirmButton];
+                const index = focusable.indexOf(document.activeElement);
+                const next = event.shiftKey
+                    ? (index <= 0 ? focusable.length - 1 : index - 1)
+                    : (index === -1 || index === focusable.length - 1 ? 0 : index + 1);
+                event.preventDefault();
+                focusable[next].focus();
+            }
+        };
+
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+            const values = {};
+            inputs.forEach(input => {
+                values[input.name] = input.type === "password" ? input.value : input.value.trim();
+            });
+            const problem = validate ? validate(values) : null;
+            if (problem) {
+                error.textContent = problem;
+                // Restart the shake animation on repeated errors.
+                error.classList.add("hidden");
+                void error.offsetWidth;
+                error.classList.remove("hidden");
+                return;
+            }
+            close(values);
+        });
+        cancelButton.addEventListener("click", () => close(null));
+        modal.addEventListener("click", event => {
+            if (event.target === modal)
+                close(null);
+        });
+        document.addEventListener("keydown", onKeydown, true);
+
+        document.body.appendChild(modal);
+        if (inputs.length) {
+            inputs[0].focus();
+            inputs[0].select?.();
+        } else {
+            // Destructive actions start on Cancel so Enter does not delete by accident.
+            (danger ? cancelButton : confirmButton).focus();
+        }
+    });
+}
+
+/** In-app replacement for window.confirm(). Resolves true or false. */
+async function confirmDialog(message, options = {}) {
+    return (await formDialog({ ...options, message, fields: [] })) !== null;
+}
+
+/** Validation helper for whole-number quantity fields. */
+function positiveWholeNumberError(value) {
+    return /^[0-9]+$/.test(value) && Number(value) > 0 ? null : "Enter a whole number greater than zero.";
 }
 
 /* =========================================================
@@ -4738,7 +5118,7 @@ async function disableTwoFactor() {
         document.getElementById("securityPassword").focus();
         return;
     }
-    if (!confirm("Turn off two-step verification? Your account will be protected by your password only."))
+    if (!(await confirmDialog("Your account will be protected by your password only.", { title: "Turn off two-step verification?", confirmLabel: "Turn off", danger: true })))
         return;
     try {
         const result = await window.backendRequest("auth/2fa/disable", {
@@ -4852,13 +5232,13 @@ function addProductToWaiterOrder() {
     const product = getWaiterAvailableProducts().find(item => String(item.id) === productId);
     const quantity = Number(document.getElementById("waiterQuantity").value);
     if (!product || !Number.isInteger(quantity) || quantity < 1 || quantity > Number(product.quantity)) {
-        alert("Select an available product and valid quantity.");
+        showToast("Select an available product and valid quantity.", "error");
         return;
     }
     const existing = waiterCart.find(item => String(item.productId) === String(product.id));
     if (existing) {
         if (existing.quantity + quantity > Number(product.quantity)) {
-            alert("Not enough stock available.");
+            showToast("Not enough stock available.", "error");
             return;
         }
         existing.quantity += quantity;
@@ -4876,7 +5256,7 @@ function removeWaiterCartItem(index) {
 function submitWaiterOrder() {
     if (!currentUser || currentUser.role !== "WAITER") return;
     if (!waiterCart.length) {
-        alert("Add at least one product to the order.");
+        showToast("Add at least one product to the order.", "error");
         return;
     }
     const order = {
@@ -4902,7 +5282,7 @@ function submitWaiterOrder() {
     renderWaiterCart();
     renderWaiterOrders();
     showPage("receiptPage");
-    alert("Purchase order sent to the cashier.");
+    showToast("Purchase order sent to the cashier.", "success");
 }
 
 function renderWaiterOrders() {
@@ -4928,7 +5308,7 @@ function approvePurchaseOrder(orderId) {
     if (!order || order.status === "APPROVED") return;
     const paid = Number(document.getElementById(`orderPaid-${orderId}`).value);
     if (!Number.isFinite(paid) || paid < order.total) {
-        alert("The cashier must record full payment before approving the order.");
+        showToast("The cashier must record full payment before approving the order.", "error");
         return;
     }
     const inventory = getCashierInventory();
@@ -4937,7 +5317,7 @@ function approvePurchaseOrder(orderId) {
         return !stockItem || Number(stockItem.quantity) < item.quantity;
     });
     if (unavailable) {
-        alert(`Not enough cashier stock for ${unavailable.name}.`);
+        showToast(`Not enough cashier stock for ${unavailable.name}.`, "error");
         return;
     }
     order.items.forEach(item => {
@@ -4970,7 +5350,7 @@ function approvePurchaseOrder(orderId) {
     generateReceipt(sales[sales.length - 1]);
     renderCashierOrders();
     refreshStockPages();
-    alert("Order paid and approved.");
+    showToast("Order paid and approved.", "success");
 }
 
 function printPurchaseOrder(orderId) {
@@ -5246,9 +5626,27 @@ function renderUsers() {
         roleCell.textContent = getRoleName(role) || role;
 
         const accessCell = document.createElement("td");
-        accessCell.textContent = "Server-managed";
+        const lockedUntil = account.lockedUntil ? new Date(account.lockedUntil) : null;
+        const isLocked = Boolean(lockedUntil && lockedUntil.getTime() > Date.now());
+        if (isLocked) {
+            const badge = document.createElement("span");
+            badge.className = "status rejected";
+            badge.textContent = "Locked";
+            accessCell.appendChild(badge);
+            accessCell.append(` until ${lockedUntil.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`);
+        } else {
+            accessCell.textContent = "Active";
+        }
 
         const actionCell = document.createElement("td");
+
+        if (isLocked) {
+            const unlockButton = document.createElement("button");
+            unlockButton.className = "action-button edit";
+            unlockButton.textContent = "Unlock";
+            unlockButton.onclick = () => unlockUserAccount(account, unlockButton);
+            actionCell.appendChild(unlockButton);
+        }
 
         const resetButton = document.createElement("button");
         resetButton.className = "action-button edit";
@@ -5294,24 +5692,29 @@ function renderUsers() {
 }
 
 async function resetUserPassword(username) {
-    const password = prompt(`Enter a new password for ${username}:`);
-    if (password === null)
+    const result = await formDialog({
+        title: `Reset password for ${username}`,
+        message: "At least 8 characters with uppercase and lowercase letters, a number, and a symbol.",
+        fields: [
+            { name: "password", label: "New password", type: "password", autocomplete: "new-password" },
+            { name: "confirmation", label: "Confirm new password", type: "password", autocomplete: "new-password" }
+        ],
+        confirmLabel: "Continue",
+        validate: values => {
+            if (!isStrongPassword(values.password))
+                return "Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.";
+            if (values.password !== values.confirmation)
+                return "The passwords do not match.";
+            return null;
+        }
+    });
+    if (!result)
         return;
-    if (!isStrongPassword(password)) {
-        alert("Password must be at least 8 characters and include uppercase and lowercase letters, a number, and a symbol.");
-        return;
-    }
+    const password = result.password;
 
-    const confirmation = prompt("Confirm the new password:");
-    if (confirmation === null)
-        return;
-    if (password !== confirmation) {
-        alert("The passwords do not match.");
-        return;
-    }
-
-    const resetTwoFactor = confirm(
-        `Also turn off two-step verification for ${username}?\n\nChoose OK only if they lost access to their phone, authenticator app, or email.`
+    const resetTwoFactor = await confirmDialog(
+        "Turn it off only if they lost access to their phone, authenticator app, or email.",
+        { title: `Also turn off two-step verification for ${username}?`, confirmLabel: "Turn it off", cancelLabel: "Keep it on" }
     );
 
     try {
@@ -5319,12 +5722,35 @@ async function resetUserPassword(username) {
             method: "POST",
             body: { username, password, resetTwoFactor }
         });
-        alert(`Password for ${username} was reset${resetTwoFactor ? " and two-step verification was turned off" : ""}. They were notified by SMS/email when configured.`);
+        showToast(`Password for ${username} was reset${resetTwoFactor ? " and two-step verification was turned off" : ""}. They were notified by SMS/email when configured.`, "success");
+        // A password reset also unlocks the account on the server.
+        workers.forEach(worker => {
+            if (String(worker.username).toLowerCase() === String(username).toLowerCase())
+                delete worker.lockedUntil;
+        });
         renderUsers();
     } catch (error) {
-        alert(error.message);
+        showToast(error.message, "error");
     }
 }
+
+async function unlockUserAccount(account, button) {
+
+    button.disabled = true;
+    button.textContent = "Unlocking…";
+    try {
+        await window.backendRequest(`users/${encodeURIComponent(account.id)}/unlock`, { method: "POST", body: {} });
+    } catch (error) {
+        button.disabled = false;
+        button.textContent = "Unlock";
+        showToast(error.message, "error");
+        return;
+    }
+    delete account.lockedUntil;
+    showToast(`${account.name}'s account was unlocked. They can sign in now.`, "success");
+    renderUsers();
+}
+
 
 async function renderPasswordResetRequests() {
     const table = document.getElementById("passwordResetRequestsTable");
@@ -5376,7 +5802,7 @@ async function renderPasswordResetRequests() {
 async function dismissPasswordResetRequest(requestId) {
     if (!currentUser || currentUser.role !== "IT")
         return;
-    if (!confirm("Dismiss this password-reset request?"))
+    if (!(await confirmDialog("The request will be removed from the list. The password will not change.", { title: "Dismiss this password-reset request?", confirmLabel: "Dismiss request" })))
         return;
 
     try {
@@ -5386,7 +5812,7 @@ async function dismissPasswordResetRequest(requestId) {
         });
         renderPasswordResetRequests();
     } catch (error) {
-        alert(error.message);
+        showToast(error.message, "error");
     }
 }
 
@@ -5444,7 +5870,7 @@ async function renderPendingUserApprovals() {
 
 function openPendingRegistrationDetails(id) {
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can review pending registrations.");
+        showToast("Only the IT System Manager can review pending registrations.", "error");
         return;
     }
 
@@ -5495,7 +5921,7 @@ function closePendingRegistrationDetails() {
 async function approvePendingUserApproval(id, role) {
 
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can approve new user registrations.");
+        showToast("Only the IT System Manager can approve new user registrations.", "error");
         return;
     }
 
@@ -5503,7 +5929,7 @@ async function approvePendingUserApproval(id, role) {
     if (!request)
         return;
     if (!registrationAssignableRoles.includes(role)) {
-        alert("Select a role before approving this account.");
+        showToast("Select a role before approving this account.", "error");
         return;
     }
 
@@ -5515,9 +5941,9 @@ async function approvePendingUserApproval(id, role) {
         workers.push(result.user);
         saveAllData();
         renderUsers();
-        alert(`User ${request.name} has been approved and can now sign in.`);
+        showToast(`User ${request.name} has been approved and can now sign in.`, "success");
     } catch (error) {
-        alert(error.message);
+        showToast(error.message, "error");
     }
 
 }
@@ -5526,7 +5952,7 @@ async function approvePendingUserApproval(id, role) {
 async function rejectPendingUserApproval(id) {
 
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can manage pending registrations.");
+        showToast("Only the IT System Manager can manage pending registrations.", "error");
         return;
     }
 
@@ -5535,7 +5961,7 @@ async function rejectPendingUserApproval(id) {
     if (!request)
         return;
 
-    if (!confirm(`Reject the registration for ${request.name}?`))
+    if (!(await confirmDialog(`${request.name} will not get an account.`, { title: "Reject this registration?", confirmLabel: "Reject", danger: true })))
         return;
 
     try {
@@ -5545,9 +5971,9 @@ async function rejectPendingUserApproval(id) {
         });
         pendingUserApprovals = pendingUserApprovals.filter(item => item.id !== id);
         renderUsers();
-        alert(`Registration for ${request.name} was rejected.`);
+        showToast(`Registration for ${request.name} was rejected.`, "success");
     } catch (error) {
-        alert(error.message || "The registration request could not be rejected.");
+        showToast(error.message || "The registration request could not be rejected.", "error");
     }
 
 }
@@ -5632,7 +6058,7 @@ function loadBusinessSettings() {
 async function loadBusinessLogo(event) {
 
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can change the receipt logo.");
+        showToast("Only the IT System Manager can change the receipt logo.", "error");
         event.target.value = "";
         return;
     }
@@ -5646,7 +6072,7 @@ async function loadBusinessLogo(event) {
 
 
     if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-        alert("Choose an image no larger than 1 MB.");
+        showToast("Choose an image no larger than 1 MB.", "error");
         event.target.value = "";
         return;
     }
@@ -5657,7 +6083,7 @@ async function loadBusinessLogo(event) {
         logoPreview.src = business.logo;
         logoPreview.classList.remove("hidden");
     } catch (error) {
-        alert(error.message || "The logo image could not be read. Please try again.");
+        showToast(error.message || "The logo image could not be read. Please try again.", "error");
         event.target.value = "";
     }
 
@@ -5667,7 +6093,7 @@ async function loadBusinessLogo(event) {
 function saveBusinessSettings() {
 
     if (!currentUser || currentUser.role !== "IT") {
-        alert("Only the IT System Manager can edit business and receipt settings.");
+        showToast("Only the IT System Manager can edit business and receipt settings.", "error");
         return;
     }
 
@@ -5700,9 +6126,8 @@ function saveBusinessSettings() {
     updateBusinessDisplay();
 
 
-    alert(
-        "Business settings saved."
-    );
+    showToast(
+        "Business settings saved.", "success");
 
 }
 
@@ -5959,10 +6384,10 @@ function renderStartupMaterialsManager() {
 }
 
 
-function removeStartupMaterial(username, materialId) {
+async function removeStartupMaterial(username, materialId) {
 
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can remove startup materials.");
+        showToast("Only the Stock Manager can remove startup materials.", "error");
         return;
     }
 
@@ -5974,7 +6399,7 @@ function removeStartupMaterial(username, materialId) {
     if (!owner || !material)
         return;
 
-    if (!confirm(`Remove ${material.name} from ${owner.name}'s startup materials? This cannot be undone.`))
+    if (!(await confirmDialog(`${material.name} will be removed from ${owner.name}'s startup materials. This cannot be undone.`, { title: "Remove startup material?", confirmLabel: "Remove", danger: true })))
         return;
 
     materials.splice(materialIndex, 1);
@@ -6026,7 +6451,7 @@ document.getElementById("startupMaterialEditImage").addEventListener("change", f
         return;
 
     if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-        alert("Choose an image no larger than 1 MB.");
+        showToast("Choose an image no larger than 1 MB.", "error");
         this.value = "";
         return;
     }
@@ -6040,7 +6465,7 @@ document.getElementById("startupMaterialEditForm").addEventListener("submit", fu
     event.preventDefault();
 
     if (!currentUser || currentUser.role !== "STOCK" || !editingStartupMaterial) {
-        alert("Only the Stock Manager can edit startup materials.");
+        showToast("Only the Stock Manager can edit startup materials.", "error");
         return;
     }
 
@@ -6051,14 +6476,14 @@ document.getElementById("startupMaterialEditForm").addEventListener("submit", fu
     const file = document.getElementById("startupMaterialEditImage").files[0];
 
     if (!owner || !material || !name) {
-        alert("Enter a material name.");
+        showToast("Enter a material name.", "error");
         return;
     }
 
     if (getJibuStartupMaterialList(username).some(item =>
         item.id !== materialId && item.name.toLowerCase() === name.toLowerCase()
     )) {
-        alert("Another material with this name already exists for this JIBU account.");
+        showToast("Another material with this name already exists for this JIBU account.", "error");
         return;
     }
 
@@ -6089,7 +6514,7 @@ document.getElementById("startupMaterialEditForm").addEventListener("submit", fu
     }
 
     if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-        alert("Choose an image no larger than 1 MB.");
+        showToast("Choose an image no larger than 1 MB.", "error");
         return;
     }
 
@@ -6110,7 +6535,7 @@ document.getElementById("startupMaterialImage").addEventListener("change", funct
     }
 
     if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-        alert("Choose an image no larger than 1 MB.");
+        showToast("Choose an image no larger than 1 MB.", "error");
         this.value = "";
         preview.removeAttribute("src");
         preview.classList.add("hidden");
@@ -6129,7 +6554,7 @@ document
         event.preventDefault();
 
         if (!currentUser || currentUser.role !== "STOCK") {
-            alert("Only the Stock Manager can add or change startup materials.");
+            showToast("Only the Stock Manager can add or change startup materials.", "error");
             return;
         }
 
@@ -6140,23 +6565,23 @@ document
         const file = document.getElementById("startupMaterialImage").files[0];
 
         if (!owner) {
-            alert("Select a JIBU or Cashier account first.");
+            showToast("Select a JIBU or Cashier account first.", "error");
             return;
         }
 
         if (!name || !Number.isInteger(quantity) || quantity < 0) {
-            alert("Enter a material name and a whole-number starting quantity of zero or more.");
+            showToast("Enter a material name and a whole-number starting quantity of zero or more.", "error");
             return;
         }
 
         if (file && (!file.type.startsWith("image/") || file.size > 1024 * 1024)) {
-            alert("Choose an image no larger than 1 MB.");
+            showToast("Choose an image no larger than 1 MB.", "error");
             return;
         }
 
         const materials = getJibuStartupMaterialList(username);
         if (materials.some(material => material.name.toLowerCase() === name.toLowerCase())) {
-            alert("This startup material already exists for the selected JIBU account.");
+            showToast("This startup material already exists for the selected JIBU account.", "error");
             return;
         }
 
@@ -6198,7 +6623,7 @@ document
 function applyStartupMaterialAdjustment(username, materialId, delta, reason) {
 
     if (!currentUser || currentUser.role !== "STOCK") {
-        alert("Only the Stock Manager can change startup material quantities.");
+        showToast("Only the Stock Manager can change startup material quantities.", "error");
         return;
     }
 
@@ -6209,17 +6634,17 @@ function applyStartupMaterialAdjustment(username, materialId, delta, reason) {
         return;
 
     if (!Number.isInteger(delta) || delta === 0) {
-        alert("Enter a non-zero whole-number quantity change.");
+        showToast("Enter a non-zero whole-number quantity change.", "error");
         return;
     }
 
     if ((reason === "RECEIVED" && delta < 0) || (["DAMAGED", "SOLD_USED"].includes(reason) && delta > 0)) {
-        alert("The quantity change direction does not match the selected reason.");
+        showToast("The quantity change direction does not match the selected reason.", "error");
         return;
     }
 
     if (material.quantity + delta < 0) {
-        alert(`This change would make stock negative. Current quantity: ${material.quantity}.`);
+        showToast(`This change would make stock negative. Current quantity: ${material.quantity}.`, "error");
         return;
     }
 
@@ -6767,14 +7192,14 @@ if (businessCapitalForm)
         event.preventDefault();
 
         if (!currentUser || currentUser.role !== "OWNER") {
-            alert("Only the Business Owner can assign startup capital.");
+            showToast("Only the Business Owner can assign startup capital.", "error");
             return;
         }
 
         const username = document.getElementById("capitalAccountSelect").value;
         const account = getCapitalEligibleAccounts().find(worker => worker.username === username);
         if (!account) {
-            alert("Select an eligible business account before assigning startup capital.");
+            showToast("Select an eligible business account before assigning startup capital.", "error");
             return;
         }
 
@@ -6790,7 +7215,7 @@ if (businessCapitalForm)
             const quantity = Number(quantityValue);
             const unitValue = Number(unitValueValue);
             if (!name || !Number.isInteger(quantity) || quantity <= 0 || !Number.isFinite(unitValue) || unitValue <= 0) {
-                alert("For each assigned product, enter a name, a whole-number quantity greater than zero, and a value per item greater than zero.");
+                showToast("For each assigned product, enter a name, a whole-number quantity greater than zero, and a value per item greater than zero.", "error");
                 return;
             }
 
@@ -6798,7 +7223,7 @@ if (businessCapitalForm)
         }
 
         if (!assignedProducts.length) {
-            alert("Add at least one startup product before assigning capital.");
+            showToast("Add at least one startup product before assigning capital.", "error");
             return;
         }
 
@@ -6814,7 +7239,7 @@ if (businessCapitalForm)
         logActivity("STARTUP_CAPITAL_ASSIGNED", `${currentUser.name} assigned startup products worth ${money(amount)} to ${account.name} (${account.role}).`);
         saveAllData();
         renderOwnerCapitalTable();
-        alert(`Startup capital for ${account.name} is now ${money(amount)}, calculated from the assigned products.`);
+        showToast(`Startup capital for ${account.name} is now ${money(amount)}, calculated from the assigned products.`, "success");
     });
 
 
@@ -7071,13 +7496,13 @@ document.getElementById("startupCapitalDepositMoney").addEventListener("input", 
 function saveStartupCapitalEvaluation(submitToOwner) {
 
     if (!currentUser || !["CASHIER", "STOCK", "JIBU", ...managedBusinessAccountRoles].includes(currentUser.role)) {
-        alert("Only an eligible assigned business account can save its self-evaluation.");
+        showToast("Only an eligible assigned business account can save its self-evaluation.", "error");
         return;
     }
 
     const assignment = businessCapitalAllocations[currentUser.username];
     if (submitToOwner && !assignment) {
-        alert("The Business Owner must assign startup capital before you can submit your evaluation.");
+        showToast("The Business Owner must assign startup capital before you can submit your evaluation.", "error");
         return;
     }
 
@@ -7087,7 +7512,7 @@ function saveStartupCapitalEvaluation(submitToOwner) {
     const depositMoney = Number(document.getElementById("startupCapitalDepositMoney").value);
 
     if (!Number.isFinite(cashAmount) || cashAmount < 0 || !Number.isFinite(mobileMoneyAvailable) || mobileMoneyAvailable < 0 || !Number.isFinite(unpaidLoans) || unpaidLoans < 0 || !Number.isFinite(depositMoney) || depositMoney < 0) {
-        alert("Enter valid zero-or-more amounts for cash, mobile money, unpaid loans, and deposit money.");
+        showToast("Enter valid zero-or-more amounts for cash, mobile money, unpaid loans, and deposit money.", "error");
         return;
     }
 
@@ -7103,12 +7528,12 @@ function saveStartupCapitalEvaluation(submitToOwner) {
         const product = getAvailableStartupCapitalProducts().find(item => item.id === productId);
 
         if (!product) {
-            alert("Select a product that is currently in stock. Out-of-stock products cannot be included.");
+            showToast("Select a product that is currently in stock. Out-of-stock products cannot be included.", "error");
             return;
         }
 
         if (!Number.isInteger(quantity) || quantity <= 0) {
-            alert(`Enter a whole-number quantity greater than zero for ${product.name}.`);
+            showToast(`Enter a whole-number quantity greater than zero for ${product.name}.`, "error");
             return;
         }
 
@@ -7130,7 +7555,7 @@ function saveStartupCapitalEvaluation(submitToOwner) {
             .find(product => product.id === entry.productId);
 
         if (!currentProduct || entry.quantity > Number(currentProduct.quantity)) {
-            alert(`${entry.name} has only ${Number(currentProduct?.quantity) || 0} available in stock; your evaluation counts ${entry.quantity}.`);
+            showToast(`${entry.name} has only ${Number(currentProduct?.quantity) || 0} available in stock; your evaluation counts ${entry.quantity}.`, "error");
             return;
         }
 
@@ -7194,7 +7619,7 @@ function saveStartupCapitalEvaluation(submitToOwner) {
         ? `Submitted to Business Owner ${updatedAt}`
         : `Draft saved ${updatedAt}`;
     updateStartupCapitalSummary();
-    alert(submitToOwner ? "Self-evaluation submitted to the Business Owner." : "Self-evaluation draft saved.");
+    showToast(submitToOwner ? "Self-evaluation submitted to the Business Owner." : "Self-evaluation draft saved.", "success");
 }
 
 
@@ -7208,6 +7633,54 @@ document.getElementById("startupCapitalForm").addEventListener("submit", functio
     event.preventDefault();
     saveStartupCapitalEvaluation(false);
 });
+
+
+const TODAY_SALES_ROLES = ["IT", "OWNER", "CASHIER", "JIBU", "MTN EXPRESS SHOP", "AIRTEL MONEY SHOP"];
+const TODAY_SALES_LIMIT = 100;
+
+/** Dashboard "Today's Sales": today in the business time zone, for the sales this user may see. */
+function renderTodaySales(scopedSales) {
+
+    const section = document.getElementById("dashboardTodaySales");
+    if (!section)
+        return;
+
+    const visible = Boolean(currentUser && TODAY_SALES_ROLES.includes(currentUser.role));
+    section.classList.toggle("hidden", !visible);
+    if (!visible)
+        return;
+
+    const today = businessDateKey();
+    const todaySales = scopedSales
+        .filter(sale => saleDayKey(sale) === today)
+        .sort((a, b) => (saleTimestamp(b) || 0) - (saleTimestamp(a) || 0));
+    const total = todaySales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
+
+    document.getElementById("dashboardTodaySalesDate").textContent =
+        `${new Intl.DateTimeFormat("en-GB", { timeZone: businessTimeZone(), dateStyle: "full" }).format(new Date())} · ${businessTimeZone()} time`;
+    document.getElementById("dashboardTodaySalesTotal").textContent = money(total);
+    document.getElementById("dashboardTodaySalesCount").textContent = todaySales.length;
+
+    const empty = todaySales.length === 0;
+    document.getElementById("dashboardTodaySalesTableWrap").classList.toggle("hidden", empty);
+    document.getElementById("dashboardTodaySalesEmpty").classList.toggle("hidden", !empty);
+
+    const note = document.getElementById("dashboardTodaySalesNote");
+    note.classList.toggle("hidden", todaySales.length <= TODAY_SALES_LIMIT);
+    note.textContent = `Showing the latest ${TODAY_SALES_LIMIT} of ${todaySales.length} sales. See Daily Activities for all of them.`;
+
+    document.getElementById("dashboardTodaySalesList").innerHTML = todaySales
+        .slice(0, TODAY_SALES_LIMIT)
+        .map(sale => `
+            <tr>
+                <td>${safe(saleTimeLabel(sale))}</td>
+                <td>${safe(sale.cashier || "-")}</td>
+                <td>${(sale.items || []).map(item => `${safe(item.name)} × ${Number(item.quantity) || 0}`).join(", ") || "-"}</td>
+                <td>${sale.paymentMethod === "MOBILE_MONEY" ? "Mobile money" : "Cash"}</td>
+                <td>${money(sale.total || 0)}</td>
+            </tr>
+        `).join("");
+}
 
 
 function updateDashboard() {
@@ -7279,6 +7752,8 @@ function updateDashboard() {
             ? "My Total Sales"
             : "Total Sales";
     }
+
+    renderTodaySales(ownSales);
 
 
     const outOfStockProducts =
@@ -7440,7 +7915,7 @@ function saveAllData() {
 
     return window.backendSaveState(state).then(() => true).catch(error => {
         console.error("Could not save application data:", error);
-        alert(`Data could not be saved to the server. ${error.message}`);
+        showToast(`Data could not be saved to the server. ${error.message}`, "error");
         return false;
     });
 }
@@ -7487,7 +7962,7 @@ async function logout() {
         await window.backendRequest("auth/logout", { method: "POST", body: {} });
     } catch (error) {
         console.error("Server logout failed:", error);
-        alert(`Could not sign out from the server. ${error.message}`);
+        showToast(`Could not sign out from the server. ${error.message}`, "error");
         return;
     }
 
@@ -7785,19 +8260,19 @@ function submitStockRequest() {
         const selection = resolveStockRequestSelection(selectionId);
 
         if (!selection) {
-            alert("Select a valid product for every request line, or remove the empty line.");
+            showToast("Select a valid product for every request line, or remove the empty line.", "error");
             return;
         }
 
         const { catalogProduct: product, shopProduct } = selection;
 
         if (currentUser.role === "JIBU" && String(product.category || "").toUpperCase() !== "JIBU") {
-            alert("JIBU can only request products in the JIBU category.");
+            showToast("JIBU can only request products in the JIBU category.", "error");
             return;
         }
 
         if (!Number.isFinite(quantity) || quantity <= 0) {
-            alert(`Enter a valid quantity for ${product.name}.`);
+            showToast(`Enter a valid quantity for ${product.name}.`, "error");
             return;
         }
 
@@ -7806,7 +8281,7 @@ function submitStockRequest() {
             : product.price;
 
         if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
-            alert(`The Stock Manager must set a price for ${product.name} before you can request it.`);
+            showToast(`The Stock Manager must set a price for ${product.name} before you can request it.`, "error");
             return;
         }
 
@@ -7861,7 +8336,7 @@ function submitStockRequest() {
     });
 
     if (!requests.length) {
-        alert("Add at least one product to the request.");
+        showToast("Add at least one product to the request.", "error");
         return;
     }
 
@@ -7878,7 +8353,7 @@ function submitStockRequest() {
     const reviewer = ownerRoutedStockRequestRoles.includes(currentUser.role)
         ? "Business Owner"
         : "Stock Manager";
-    alert(`${requests.length} product request(s) sent to the ${reviewer}.`);
+    showToast(`${requests.length} product request(s) sent to the ${reviewer}.`, "success");
 }
 
 
@@ -7983,7 +8458,7 @@ function renderCashierStock() {
         : `<tr><td colspan="6">No products in your stock.</td></tr>`;
 }
 
-function deleteOwnShopProduct(productId) {
+async function deleteOwnShopProduct(productId) {
 
     if (!currentUser || !ownProductShopRoles.includes(currentUser.role))
         return;
@@ -7996,7 +8471,7 @@ function deleteOwnShopProduct(productId) {
     );
     const product = inventory[productIndex];
 
-    if (!product || !confirm(`Delete ${product.name} from your own stock?`))
+    if (!product || !(await confirmDialog(`${product.name} will be removed from your own stock.`, { title: "Delete this product?", confirmLabel: "Delete product", danger: true })))
         return;
 
     inventory.splice(productIndex, 1);
@@ -8007,7 +8482,7 @@ function deleteOwnShopProduct(productId) {
     updateDashboard();
 }
 
-function returnOwnShopStock(productId) {
+async function returnOwnShopStock(productId) {
 
     if (!currentUser || !ownProductShopRoles.includes(currentUser.role))
         return;
@@ -8017,16 +8492,16 @@ function returnOwnShopStock(productId) {
     const businessProduct = products.find(item => item.id === productId);
 
     if (!personalProduct || !businessProduct) {
-        alert("The stock item could not be found in both inventories.");
+        showToast("The stock item could not be found in both inventories.", "error");
         return;
     }
 
     if (personalProduct.source && personalProduct.source.endsWith("_OWN")) {
-        alert("Products created in your own shop stock cannot be returned to the Stock Manager catalog.");
+        showToast("Products created in your own shop stock cannot be returned to the Stock Manager catalog.", "error");
         return;
     }
 
-    if (!confirm(`Return ${personalProduct.quantity} ${personalProduct.name} to business stock?`))
+    if (!(await confirmDialog(`${personalProduct.quantity} ${personalProduct.name} will move from your stock back to business stock.`, { title: "Return stock?", confirmLabel: "Return stock" })))
         return;
 
     businessProduct.quantity = (Number(businessProduct.quantity) || 0) + (Number(personalProduct.quantity) || 0);
@@ -8046,7 +8521,7 @@ function returnOwnShopStock(productId) {
 }
 
 
-function removeFromCashierStock(productId) {
+async function removeFromCashierStock(productId) {
 
     if (!currentUser || !salesInventoryRoles.includes(currentUser.role))
         return;
@@ -8058,11 +8533,11 @@ function removeFromCashierStock(productId) {
     const product = inventory[productIndex];
 
     if (!product) {
-        alert("The selected product could not be found in your stock. Refresh the page and try again.");
+        showToast("The selected product could not be found in your stock. Refresh the page and try again.", "error");
         return;
     }
 
-    if (!confirm(`Delete ${product.name} from your personal stock? This will not remove the business catalog product.`))
+    if (!(await confirmDialog(`${product.name} will be removed from your personal stock. The business catalog product is not affected.`, { title: "Delete from your stock?", confirmLabel: "Delete", danger: true })))
         return;
 
     inventory.splice(productIndex, 1);
@@ -8079,31 +8554,52 @@ function renderCashierDailyActivity() {
     if (!currentUser)
         return;
 
-    const selectedDate = document.getElementById("cashierActivityDate")?.value || todayKey();
+    ensureReportDateFilter("cashierActivityDates", renderCashierDailyActivity, true);
+    const { days, error } = readReportDateFilter("cashierActivityDates");
+    const daySet = new Set(days || []);
     const salesTable = document.getElementById("cashierDailySalesTable");
     const requestsTable = document.getElementById("cashierDailyRequestsTable");
+    const emptyText = what => error || `No ${what} for the selected dates.`;
 
-    const dailySales = sales
+    const periodSales = sales
         .filter(sale =>
             (sale.cashierUsername
                 ? sale.cashierUsername === currentUser.username
-                : sale.cashier === currentUser.name) && sale.dateKey === selectedDate
+                : sale.cashier === currentUser.name) && daySet.has(saleDayKey(sale))
         )
         .slice()
         .reverse();
 
-    const dailyRequests = stockRequests
+    const periodRequests = stockRequests
         .filter(request =>
             (request.requestedByUsername
                 ? request.requestedByUsername === currentUser.username
-                : request.requestedBy === currentUser.name) && request.dateKey === selectedDate
+                : request.requestedBy === currentUser.name) && daySet.has(request.dateKey)
         )
         .slice()
         .reverse();
 
+    const perDay = new Map((days || []).map(day => [day, { count: 0, total: 0 }]));
+    periodSales.forEach(sale => {
+        const entry = perDay.get(saleDayKey(sale));
+        entry.count += 1;
+        entry.total += Number(sale.total || 0);
+    });
+    const periodTotal = periodSales.reduce((total, sale) => total + Number(sale.total || 0), 0);
+
+    document.getElementById("cashierPeriodSalesCount").textContent = periodSales.length;
+    document.getElementById("cashierPeriodSalesTotal").textContent = money(periodTotal);
+    document.getElementById("cashierPeriodDays").textContent = perDay.size;
+    renderDayBreakdown(
+        "cashierDailyBreakdown",
+        [...perDay.entries()].map(([day, entry]) => ({ date: day, cells: [entry.count, money(entry.total)] })),
+        [periodSales.length, money(periodTotal)],
+        emptyText("sales")
+    );
+
     if (salesTable) {
-        salesTable.innerHTML = dailySales.length
-            ? dailySales.map(sale => `
+        salesTable.innerHTML = periodSales.length
+            ? periodSales.map(sale => `
                 <tr>
                     <td>${safe(sale.date)}</td>
                     <td>${sale.items.map(item => `${safe(item.name)} x ${safe(item.quantity)}`).join(", ")}</td>
@@ -8112,12 +8608,12 @@ function renderCashierDailyActivity() {
                     <td>${money(sale.change)}</td>
                 </tr>
             `).join("")
-            : `<tr><td colspan="5">No sales for this date.</td></tr>`;
+            : `<tr><td colspan="5">${safe(emptyText("sales"))}</td></tr>`;
     }
 
     if (requestsTable) {
-        requestsTable.innerHTML = dailyRequests.length
-            ? dailyRequests.map(request => `
+        requestsTable.innerHTML = periodRequests.length
+            ? periodRequests.map(request => `
                 <tr>
                     <td>${safe(request.dateTime)}</td>
                     <td>${safe(request.productName)}</td>
@@ -8127,7 +8623,7 @@ function renderCashierDailyActivity() {
                     <td>${safe(request.approvedBy || "-")}</td>
                 </tr>
             `).join("")
-            : `<tr><td colspan="6">No stock requests for this date.</td></tr>`;
+            : `<tr><td colspan="6">${safe(emptyText("stock requests"))}</td></tr>`;
     }
 }
 
@@ -8263,7 +8759,7 @@ function closeStockRequestDetails() {
 }
 
 
-function approveStockRequest(id) {
+async function approveStockRequest(id) {
 
     const request =
         stockRequests.find(r => r.id === id);
@@ -8279,7 +8775,7 @@ function approveStockRequest(id) {
 
     if (!product) {
 
-        alert("This product no longer exists.");
+        showToast("This product no longer exists.", "error");
 
         return;
 
@@ -8290,12 +8786,12 @@ function approveStockRequest(id) {
         : product.price;
 
     if (!Number.isFinite(approvedPrice) || approvedPrice <= 0) {
-        alert("Set a valid product price before approving this stock request.");
+        showToast("Set a valid product price before approving this stock request.", "error");
         return;
     }
 
     if (product.quantity < request.quantity) {
-        alert(`Not enough manager stock. Available: ${product.quantity}.`);
+        showToast(`Not enough manager stock. Available: ${product.quantity}.`, "error");
         return;
     }
 
@@ -8303,7 +8799,7 @@ function approveStockRequest(id) {
         ? `Accept the proposed price of ${money(approvedPrice)} and transfer ${safe(request.quantity)} x ${product.name} to ${request.requestedBy}'s stock?`
         : `Approve and transfer ${safe(request.quantity)} x ${product.name} to ${request.requestedBy}'s stock?`;
 
-    if (!confirm(confirmation))
+    if (!(await confirmDialog(confirmation, { title: "Approve stock request?", confirmLabel: "Approve and transfer" })))
         return;
 
     product.price = approvedPrice;
@@ -8355,7 +8851,7 @@ function approveStockRequest(id) {
 }
 
 
-function rejectStockRequest(id) {
+async function rejectStockRequest(id) {
 
     const request =
         stockRequests.find(r => r.id === id);
@@ -8366,7 +8862,7 @@ function rejectStockRequest(id) {
         !["OWNER", "STOCK"].includes(currentUser.role))
         return;
 
-    if (!confirm("Reject this stock request?"))
+    if (!(await confirmDialog("The requester will see that it was rejected.", { title: "Reject this stock request?", confirmLabel: "Reject", danger: true })))
         return;
 
     request.status = "REJECTED";
@@ -8400,13 +8896,13 @@ function openManagedAccountReports(role) {
 
     selectedManagedAccountRole = role;
     const title = document.getElementById("managedAccountReportsTitle");
-    const dateInput = document.getElementById("managedAccountReportDate");
 
     if (title)
         title.textContent = `${role} Reports`;
 
-    if (dateInput && !dateInput.value)
-        dateInput.value = todayKey();
+    const filter = ensureReportDateFilter("managedAccountReportDates", renderManagedAccountReports, false);
+    if (filter && readReportDateFilter("managedAccountReportDates", true).days === null)
+        setReportDateRange("managedAccountReportDates", businessDateKey(), businessDateKey());
 
     showPage("managedAccountReportsPage");
 }
@@ -8418,13 +8914,12 @@ function openAllManagedAccountReports() {
 
     selectedManagedAccountRole = "ALL";
     const title = document.getElementById("managedAccountReportsTitle");
-    const dateInput = document.getElementById("managedAccountReportDate");
 
     if (title)
         title.textContent = "All Business Account Reports";
 
-    if (dateInput)
-        dateInput.value = "";
+    if (ensureReportDateFilter("managedAccountReportDates", renderManagedAccountReports, false))
+        setReportDateRange("managedAccountReportDates", "", "");
 
     showPage("managedAccountReportsPage");
 }
@@ -8435,13 +8930,15 @@ function renderManagedAccountReports() {
     if (!currentUser || currentUser.role !== "OWNER")
         return;
 
-    const date = document.getElementById("managedAccountReportDate")?.value || "";
+    ensureReportDateFilter("managedAccountReportDates", renderManagedAccountReports, false);
+    const { days, error } = readReportDateFilter("managedAccountReportDates", true);
+    const daySet = days ? new Set(days) : null;
     const table = document.getElementById("managedAccountReportsTable");
     const reports = businessReports.filter(report =>
         (selectedManagedAccountRole === "ALL"
             ? managedBusinessAccountRoles.includes(report.accountRole)
             : report.accountRole === selectedManagedAccountRole) &&
-        (!date || report.reportDate === date)
+        (!daySet || daySet.has(report.reportDate))
     );
     const sortedReports = reports.slice().sort((a, b) =>
         (b.reportDate || "").localeCompare(a.reportDate || "") ||
@@ -8454,6 +8951,28 @@ function renderManagedAccountReports() {
     );
     document.getElementById("managedReportExpenses").textContent = money(
         reports.reduce((total, report) => total + Number(report.totalExpenses || 0), 0)
+    );
+
+    // Selected days (or, with no selection, every day that has a report), newest first.
+    const breakdownDays = (days || [...new Set(reports.map(report => report.reportDate).filter(Boolean))].sort()).slice().reverse();
+    const perDay = new Map(breakdownDays.map(day => [day, { count: 0, received: 0, expenses: 0 }]));
+    reports.forEach(report => {
+        const entry = perDay.get(report.reportDate);
+        if (!entry)
+            return;
+        entry.count += 1;
+        entry.received += Number(report.totalReceived || 0);
+        entry.expenses += Number(report.totalExpenses || 0);
+    });
+    const sumOf = key => [...perDay.values()].reduce((total, entry) => total + entry[key], 0);
+    renderDayBreakdown(
+        "managedReportBreakdown",
+        breakdownDays.map(day => {
+            const entry = perDay.get(day);
+            return { date: day, cells: [entry.count, money(entry.received), money(entry.expenses)] };
+        }),
+        [sumOf("count"), money(sumOf("received")), money(sumOf("expenses"))],
+        error || "No reports submitted yet."
     );
 
     table.innerHTML = sortedReports.length
@@ -8489,7 +9008,7 @@ function renderManagedAccountReports() {
                 </tr>
             `;
         }).join("")
-        : `<tr><td colspan="9">No reports submitted${date ? ` for ${safe(date)}` : ""}.</td></tr>`;
+        : `<tr><td colspan="9">${error ? safe(error) : `No reports submitted${days ? " for the selected dates" : ""}.`}</td></tr>`;
 }
 
 
@@ -8624,7 +9143,7 @@ function renderAgencyBanks() {
 }
 
 
-function updateAgencyBankBalance(bankId) {
+async function updateAgencyBankBalance(bankId) {
 
     if (!currentUser || currentUser.role !== "AGENCY BANKING")
         return;
@@ -8633,15 +9152,21 @@ function updateAgencyBankBalance(bankId) {
     if (!bank)
         return;
 
-    const value = prompt(`Enter the current balance for ${bank.name} (RWF):`, String(bank.balance));
-    if (value === null)
+    const result = await formDialog({
+        title: `Update balance: ${bank.name}`,
+        fields: [{ name: "balance", label: "Current balance (RWF)", type: "number", inputMode: "decimal", min: 0, step: "any", value: String(bank.balance) }],
+        confirmLabel: "Save balance",
+        validate: values => {
+            const amount = Number(values.balance);
+            return values.balance === "" || !Number.isFinite(amount) || amount < 0
+                ? "Enter a valid bank balance of zero or more."
+                : null;
+        }
+    });
+    if (!result)
         return;
 
-    const balance = Number(value.trim());
-    if (!value.trim() || !Number.isFinite(balance) || balance < 0) {
-        alert("Enter a valid bank balance of zero or more.");
-        return;
-    }
+    const balance = Number(result.balance);
 
     bank.balance = balance;
     bank.updatedAt = new Date().toLocaleString();
@@ -8661,7 +9186,7 @@ document.getElementById("agencyBankImage").addEventListener("change", function (
     }
 
     if (!file.type.startsWith("image/") || file.size > 1024 * 1024) {
-        alert("Choose a bank image no larger than 1 MB.");
+        showToast("Choose a bank image no larger than 1 MB.", "error");
         this.value = "";
         preview.removeAttribute("src");
         preview.classList.add("hidden");
@@ -8684,12 +9209,12 @@ document.getElementById("agencyBankForm").addEventListener("submit", function (e
     const balance = Number(document.getElementById("agencyBankBalance").value);
 
     if (!name || !file || !file.type.startsWith("image/") || file.size > 1024 * 1024 || !Number.isFinite(balance) || balance < 0) {
-        alert("Enter a bank name, a valid bank image, and a balance of zero or more.");
+        showToast("Enter a bank name, a valid bank image, and a balance of zero or more.", "error");
         return;
     }
 
     if (getAgencyBanks().some(bank => bank.name.toLowerCase() === name.toLowerCase())) {
-        alert("A bank with this name is already registered.");
+        showToast("A bank with this name is already registered.", "error");
         return;
     }
 
@@ -8894,7 +9419,7 @@ document.getElementById("agencyBankDailyReportForm").addEventListener("submit", 
         const amount = amountValue ? Number(amountValue) : 0;
 
         if (!Number.isInteger(count) || count < 0 || !Number.isFinite(amount) || amount < 0) {
-            alert(`Enter a whole transaction count and a valid amount for ${row.dataset.description}.`);
+            showToast(`Enter a whole transaction count and a valid amount for ${row.dataset.description}.`, "error");
             return;
         }
 
@@ -8951,7 +9476,7 @@ document.getElementById("agencyBankDailyReportForm").addEventListener("submit", 
         .forEach(input => input.value = "0");
     document.getElementById("agencyReportNotes").value = "";
     updateAgencyReportTotals();
-    alert(isUpdate ? "Daily LPBG record updated and sent to the Business Owner." : "Daily LPBG record sent to the Business Owner.");
+    showToast(isUpdate ? "Daily LPBG record updated and sent to the Business Owner." : "Daily LPBG record sent to the Business Owner.", "success");
 });
 
 
@@ -9059,7 +9584,7 @@ document.getElementById("businessReportForm").addEventListener("submit", functio
     const transactions = [];
 
     if (!reportDate || !Number.isFinite(openingBalance) || openingBalance < 0 || !Number.isFinite(closingBalance) || closingBalance < 0) {
-        alert("Enter a report date and valid opening and closing balances.");
+        showToast("Enter a report date and valid opening and closing balances.", "error");
         return;
     }
 
@@ -9073,7 +9598,7 @@ document.getElementById("businessReportForm").addEventListener("submit", functio
 
         const amount = Number(amountValue);
         if (!description || !Number.isFinite(amount) || amount <= 0) {
-            alert("Complete each transaction with details and an amount greater than zero, or remove the empty row.");
+            showToast("Complete each transaction with details and an amount greater than zero, or remove the empty row.", "error");
             return;
         }
 
@@ -9081,7 +9606,7 @@ document.getElementById("businessReportForm").addEventListener("submit", functio
     }
 
     if (!transactions.length && !notes) {
-        alert("Add at least one transaction or a note before submitting the report.");
+        showToast("Add at least one transaction or a note before submitting the report.", "error");
         return;
     }
 
@@ -9128,45 +9653,53 @@ document.getElementById("businessReportForm").addEventListener("submit", functio
     document.getElementById("businessReportEntries").innerHTML = "";
     addBusinessReportLine();
     renderMyBusinessReports();
-    alert(isUpdate ? "Daily report updated and sent to the Business Owner." : "Daily report sent to the Business Owner.");
+    showToast(isUpdate ? "Daily report updated and sent to the Business Owner." : "Daily report sent to the Business Owner.", "success");
 });
 
 
 function renderDailyActivities() {
 
-    const dateInput =
-        document.getElementById("activityDate");
-
-    if (!dateInput)
+    if (!ensureReportDateFilter("activityDates", renderDailyActivities, true))
         return;
 
-    if (!dateInput.value)
-        dateInput.value = todayKey();
-
-    const selectedDate =
-        dateInput.value;
+    const { days, error } = readReportDateFilter("activityDates");
+    const daySet = new Set(days || []);
+    const emptyText = what => error || `No ${what} for the selected dates.`;
 
     const daySales = sales
-        .filter(sale => (sale.dateKey || "") === selectedDate)
+        .filter(sale => daySet.has(saleDayKey(sale)))
         .slice()
         .reverse();
     const dayRequests = stockRequests
-        .filter(request => (request.dateKey || "") === selectedDate)
+        .filter(request => daySet.has(request.dateKey || ""))
         .slice()
         .reverse();
     const dayLog = activityLog
-        .filter(entry => entry.dateKey === selectedDate)
+        .filter(entry => daySet.has(entry.dateKey))
         .slice()
         .reverse();
 
+    // Per-day figures for the breakdown, and the combined set of active staff.
+    const perDay = new Map((days || []).map(day => [day, { sales: 0, amount: 0, requests: 0, staff: new Set() }]));
     const activeStaff = new Set();
-    daySales.forEach(sale => activeStaff.add(sale.cashier || sale.cashierUsername));
-    dayRequests.forEach(request => activeStaff.add(request.requestedBy || request.requestedByUsername));
-    dayLog.forEach(entry => {
-        if (entry.by && entry.by !== "System")
-            activeStaff.add(entry.by);
+    const addStaff = (day, name) => {
+        if (!name || name === "System")
+            return;
+        activeStaff.add(name);
+        perDay.get(day)?.staff.add(name);
+    };
+    daySales.forEach(sale => {
+        const day = saleDayKey(sale);
+        const entry = perDay.get(day);
+        entry.sales += 1;
+        entry.amount += Number(sale.total || 0);
+        addStaff(day, sale.cashier || sale.cashierUsername);
     });
-    activeStaff.delete(undefined);
+    dayRequests.forEach(request => {
+        perDay.get(request.dateKey).requests += 1;
+        addStaff(request.dateKey, request.requestedBy || request.requestedByUsername);
+    });
+    dayLog.forEach(entry => addStaff(entry.dateKey, entry.by));
 
     document.getElementById("activitySalesCount").textContent = daySales.length;
     document.getElementById("activityRequestCount").textContent = dayRequests.length;
@@ -9174,6 +9707,21 @@ function renderDailyActivities() {
         daySales.reduce((total, sale) => total + Number(sale.total || 0), 0)
     );
     document.getElementById("activityUserCount").textContent = activeStaff.size;
+
+    renderDayBreakdown(
+        "activityDailyBreakdown",
+        [...perDay.entries()].map(([day, entry]) => ({
+            date: day,
+            cells: [entry.sales, money(entry.amount), entry.requests, entry.staff.size]
+        })),
+        [
+            daySales.length,
+            money(daySales.reduce((total, sale) => total + Number(sale.total || 0), 0)),
+            dayRequests.length,
+            activeStaff.size
+        ],
+        emptyText("activity")
+    );
 
     const requestsTable = document.getElementById("dailyRequestsTable");
     requestsTable.innerHTML = dayRequests.length
@@ -9188,7 +9736,7 @@ function renderDailyActivities() {
                 <td>${safe(request.approvedBy || "-")}</td>
             </tr>
         `).join("")
-        : `<tr><td colspan="7" class="activity-empty">No stock requests for this date.</td></tr>`;
+        : `<tr><td colspan="7" class="activity-empty">${safe(emptyText("stock requests"))}</td></tr>`;
 
     const salesTable = document.getElementById("dailySalesTable");
     salesTable.innerHTML = daySales.length
@@ -9202,7 +9750,7 @@ function renderDailyActivities() {
                 <td>${money(sale.change || 0)}</td>
             </tr>
         `).join("")
-        : `<tr><td colspan="6" class="activity-empty">No sales for this date.</td></tr>`;
+        : `<tr><td colspan="6" class="activity-empty">${safe(emptyText("sales"))}</td></tr>`;
 
     const activitiesTable = document.getElementById("dailyActivitiesTable");
     activitiesTable.innerHTML = dayLog.length
@@ -9215,7 +9763,7 @@ function renderDailyActivities() {
                 <td>${safe(entry.description || "-")}</td>
             </tr>
         `).join("")
-        : `<tr><td colspan="5" class="activity-empty">No staff activity for this date.</td></tr>`;
+        : `<tr><td colspan="5" class="activity-empty">${safe(emptyText("staff activity"))}</td></tr>`;
 
 }
 
@@ -9245,7 +9793,7 @@ window.addEventListener(
             }
         } catch (error) {
             console.error("Could not initialize the backend:", error);
-            alert(`The application could not connect to its backend. ${error.message}`);
+            showToast(`The application could not connect to its backend. ${error.message}`, "error");
         }
 
         updateBusinessDisplay();
@@ -9253,15 +9801,18 @@ window.addEventListener(
 );
 
 
-// Inactivity logout timeout comes from the server (SESSION_IDLE_MINUTES); 15 minutes by default.
-// The client signs out slightly before the server does so the warning is always accurate.
-let INACTIVITY_TIMEOUT = 15 * 60 * 1000;
-let SESSION_WARNING_DURATION = 2 * 60 * 1000;
+// Inactivity logout timeout comes from the server (SESSION_IDLE_MINUTES); 2 minutes by default.
+// A warning appears 30 seconds before. Activity is reported to the server at most every
+// 10 seconds; the server allows a short grace period for that, so it never signs the user
+// out before this timer does.
+let INACTIVITY_TIMEOUT = 2 * 60 * 1000;
+let SESSION_WARNING_DURATION = 30 * 1000;
+const SESSION_HEARTBEAT_INTERVAL = 10 * 1000;
 
 function applySessionConfig() {
-    const seconds = Number(window.appConfig?.sessionIdleSeconds) || 900;
-    INACTIVITY_TIMEOUT = Math.max(60, seconds - 10) * 1000;
-    SESSION_WARNING_DURATION = Math.min(2 * 60 * 1000, Math.floor(INACTIVITY_TIMEOUT / 2));
+    const seconds = Number(window.appConfig?.sessionIdleSeconds) || 120;
+    INACTIVITY_TIMEOUT = Math.max(60, seconds) * 1000;
+    SESSION_WARNING_DURATION = Math.min(30 * 1000, Math.floor(INACTIVITY_TIMEOUT / 2));
 }
 const SESSION_LAST_ACTIVITY_KEY = "bar_session_last_activity";
 let inactivityTimer;
@@ -9324,12 +9875,12 @@ function resetInactivityTimer() {
     hideSessionExpiryWarning();
 
     const now = Date.now();
-    if (now - lastActivityStorageWrite >= 30000) {
+    if (now - lastActivityStorageWrite >= SESSION_HEARTBEAT_INTERVAL) {
         localStorage.setItem(SESSION_LAST_ACTIVITY_KEY, String(now));
         lastActivityStorageWrite = now;
     }
 
-    if (now - lastServerActivity >= 30000) {
+    if (now - lastServerActivity >= SESSION_HEARTBEAT_INTERVAL) {
         lastServerActivity = now;
         window.backendRequest("auth/heartbeat", {
             method: "POST",
@@ -9337,8 +9888,8 @@ function resetInactivityTimer() {
         }).catch(error => {
             console.error("Could not refresh the server session:", error);
             if (error.status === 401) {
-                alert("Your server session expired. Please sign in again.");
-                location.reload();
+                showToast("Your server session expired. Please sign in again.", "warning");
+                setTimeout(() => location.reload(), 2500);
             }
         });
     }

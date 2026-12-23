@@ -2,7 +2,10 @@
 // automatically on the first database request after a deploy, and is also
 // used by scripts/import-mysql-dump.mjs. Bump SCHEMA_VERSION when it changes.
 
-export const SCHEMA_VERSION = 1;
+// Version history (each change is additive; existing rows are never deleted):
+//   1  initial tables
+//   2  daily_sales_summaries: one row per day the sales summary email was sent
+export const SCHEMA_VERSION = 2;
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS app_meta (
@@ -110,6 +113,15 @@ CREATE INDEX IF NOT EXISTS sessions_updated_index ON sessions (updated_at);
 -- Supabase exposes the public schema through its REST API. Only this server
 -- (connecting as the table owner) may read these tables: enable row level
 -- security with no policies and revoke the API roles' privileges.
+-- v2: the daily sales summary email. The primary key stops the same day being sent twice.
+CREATE TABLE IF NOT EXISTS daily_sales_summaries (
+    summary_date date PRIMARY KEY,
+    transactions integer NOT NULL DEFAULT 0,
+    total_amount numeric(14, 2) NOT NULL DEFAULT 0,
+    recipients integer NOT NULL DEFAULT 0,
+    sent_at timestamptz NOT NULL DEFAULT now()
+);
+
 ALTER TABLE app_meta ENABLE ROW LEVEL SECURITY;
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_registration_requests ENABLE ROW LEVEL SECURITY;
@@ -118,6 +130,7 @@ ALTER TABLE app_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE auth_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE daily_sales_summaries ENABLE ROW LEVEL SECURITY;
 
 DO $$
 DECLARE api_role text;
@@ -126,7 +139,7 @@ BEGIN
         IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = api_role) THEN
             EXECUTE format(
                 'REVOKE ALL ON app_meta, users, user_registration_requests, password_reset_requests,
-                 app_state, auth_attempts, payments, sessions FROM %I', api_role);
+                 app_state, auth_attempts, payments, sessions, daily_sales_summaries FROM %I', api_role);
         END IF;
     END LOOP;
 END

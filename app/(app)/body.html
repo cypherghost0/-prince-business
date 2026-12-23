@@ -268,6 +268,44 @@
                     </div>
 
                 </div>
+                <section id="dashboardTodaySales" class="dashboard-out-of-stock dashboard-today-sales hidden"
+                    aria-labelledby="dashboardTodaySalesTitle">
+                    <div class="dashboard-out-of-stock-heading">
+                        <div>
+                            <h2 id="dashboardTodaySalesTitle">Today's Sales</h2>
+                            <p id="dashboardTodaySalesDate">Africa/Kigali time</p>
+                        </div>
+                        <dl class="today-sales-stats">
+                            <div>
+                                <dt>Total</dt>
+                                <dd id="dashboardTodaySalesTotal">0 RWF</dd>
+                            </div>
+                            <div>
+                                <dt>Transactions</dt>
+                                <dd id="dashboardTodaySalesCount">0</dd>
+                            </div>
+                        </dl>
+                    </div>
+                    <div id="dashboardTodaySalesTableWrap" class="dashboard-out-of-stock-table-wrap">
+                        <table class="dashboard-out-of-stock-table">
+                            <thead>
+                                <tr>
+                                    <th>Time</th>
+                                    <th>Seller</th>
+                                    <th>Items</th>
+                                    <th>Payment</th>
+                                    <th>Total</th>
+                                </tr>
+                            </thead>
+                            <tbody id="dashboardTodaySalesList"></tbody>
+                        </table>
+                    </div>
+                    <p id="dashboardTodaySalesNote" class="today-sales-note hidden"></p>
+                    <p id="dashboardTodaySalesEmpty" class="dashboard-out-of-stock-empty hidden">
+                        No sales recorded yet today.
+                    </p>
+                </section>
+
                 <section id="dashboardOutOfStock" class="dashboard-out-of-stock hidden"
                     aria-labelledby="dashboardOutOfStockTitle">
                     <div class="dashboard-out-of-stock-heading">
@@ -525,12 +563,23 @@
                 <div class="page-header">
                     <div>
                         <h2 id="managedAccountReportsTitle">Business Account Reports</h2>
-                        <p>View and print submissions from one or all accounts. Leave the date blank to include every
+                        <p>View and print submissions from one or all accounts. Clear the dates to include every
                             report.</p>
                     </div>
-                    <div class="activity-date-filter">
-                        <label for="managedAccountReportDate">Report date</label>
-                        <input type="date" id="managedAccountReportDate" onchange="renderManagedAccountReports()">
+                    <div class="report-date-filter" id="managedAccountReportDates" role="group" aria-label="Report dates">
+                        <div class="report-date-modes">
+                            <button type="button" class="report-date-mode" data-mode="range" aria-pressed="true">Date range</button>
+                            <button type="button" class="report-date-mode" data-mode="dates" aria-pressed="false">Specific dates</button>
+                        </div>
+                        <div class="report-date-range" data-panel="range">
+                            <label>From <input type="date" data-field="from"></label>
+                            <label>To <input type="date" data-field="to"></label>
+                        </div>
+                        <div class="report-date-list hidden" data-panel="dates">
+                            <label>Add a date <input type="date" data-field="pick"></label>
+                            <div class="report-date-chips" data-field="chips" aria-live="polite"></div>
+                        </div>
+                        <p class="report-date-error hidden" data-field="error" role="alert"></p>
                     </div>
                     <button type="button" class="primary-button" onclick="printManagedAccountReports()">
                         Print Reports
@@ -556,6 +605,26 @@
                             <p>Expenses</p>
                         </div>
                     </div>
+                </div>
+
+                <div class="table-box activity-panel report-day-breakdown">
+                    <div class="activity-panel-heading">
+                        <div>
+                            <h3>Per-day breakdown</h3>
+                            <p>Totals for each selected day.</p>
+                        </div>
+                    </div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Reports</th>
+                                <th>Money Received</th>
+                                <th>Expenses</th>
+                            </tr>
+                        </thead>
+                        <tbody id="managedReportBreakdown"></tbody>
+                    </table>
                 </div>
 
                 <div class="table-box activity-panel">
@@ -1186,12 +1255,63 @@
                 <div class="page-header">
                     <div>
                         <h2>Daily Sales &amp; Requests</h2>
-                        <p>Review your sales and stock request statuses for a selected day.</p>
+                        <p>Review your sales and stock request statuses for a date range or chosen days.</p>
                     </div>
-                    <div>
-                        <label for="cashierActivityDate"><b>Select Date</b></label>
-                        <input type="date" id="cashierActivityDate" onchange="renderCashierDailyActivity()">
+                    <div class="report-date-filter" id="cashierActivityDates" role="group" aria-label="Sales dates">
+                        <div class="report-date-modes">
+                            <button type="button" class="report-date-mode" data-mode="range" aria-pressed="true">Date range</button>
+                            <button type="button" class="report-date-mode" data-mode="dates" aria-pressed="false">Specific dates</button>
+                        </div>
+                        <div class="report-date-range" data-panel="range">
+                            <label>From <input type="date" data-field="from"></label>
+                            <label>To <input type="date" data-field="to"></label>
+                        </div>
+                        <div class="report-date-list hidden" data-panel="dates">
+                            <label>Add a date <input type="date" data-field="pick"></label>
+                            <div class="report-date-chips" data-field="chips" aria-live="polite"></div>
+                        </div>
+                        <p class="report-date-error hidden" data-field="error" role="alert"></p>
                     </div>
+                </div>
+
+                <div class="dashboard-cards managed-report-summary">
+                    <div class="dashboard-card">
+                        <div>
+                            <h3 id="cashierPeriodSalesCount">0</h3>
+                            <p>Sales</p>
+                        </div>
+                    </div>
+                    <div class="dashboard-card">
+                        <div>
+                            <h3 id="cashierPeriodSalesTotal">0 RWF</h3>
+                            <p>Total Sales</p>
+                        </div>
+                    </div>
+                    <div class="dashboard-card">
+                        <div>
+                            <h3 id="cashierPeriodDays">0</h3>
+                            <p>Days Selected</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="table-box activity-panel report-day-breakdown">
+                    <div class="activity-panel-heading">
+                        <div>
+                            <h3>Per-day breakdown</h3>
+                            <p>Totals for each selected day.</p>
+                        </div>
+                    </div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Sales</th>
+                                <th>Total</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cashierDailyBreakdown"></tbody>
+                    </table>
                 </div>
 
                 <div class="table-box">
@@ -1671,11 +1791,22 @@
                 <div class="page-header owner-activities-header">
                     <div>
                         <h2>Daily Activities</h2>
-                        <p>Business overview for the selected day.</p>
+                        <p>Business overview for a date range or chosen days.</p>
                     </div>
-                    <div class="activity-date-filter">
-                        <label for="activityDate">Activity date</label>
-                        <input type="date" id="activityDate" onchange="renderDailyActivities()">
+                    <div class="report-date-filter" id="activityDates" role="group" aria-label="Activity dates">
+                        <div class="report-date-modes">
+                            <button type="button" class="report-date-mode" data-mode="range" aria-pressed="true">Date range</button>
+                            <button type="button" class="report-date-mode" data-mode="dates" aria-pressed="false">Specific dates</button>
+                        </div>
+                        <div class="report-date-range" data-panel="range">
+                            <label>From <input type="date" data-field="from"></label>
+                            <label>To <input type="date" data-field="to"></label>
+                        </div>
+                        <div class="report-date-list hidden" data-panel="dates">
+                            <label>Add a date <input type="date" data-field="pick"></label>
+                            <div class="report-date-chips" data-field="chips" aria-live="polite"></div>
+                        </div>
+                        <p class="report-date-error hidden" data-field="error" role="alert"></p>
                     </div>
                 </div>
 
@@ -1710,11 +1841,32 @@
                     </div>
                 </div>
 
+                <div class="table-box activity-panel report-day-breakdown">
+                    <div class="activity-panel-heading">
+                        <div>
+                            <h3>Per-day breakdown</h3>
+                            <p>Totals for each selected day.</p>
+                        </div>
+                    </div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Sales</th>
+                                <th>Sales Amount</th>
+                                <th>Stock Requests</th>
+                                <th>Users Active</th>
+                            </tr>
+                        </thead>
+                        <tbody id="activityDailyBreakdown"></tbody>
+                    </table>
+                </div>
+
                 <div class="table-box activity-panel">
                     <div class="activity-panel-heading">
                         <div>
                             <h3>Stock Requests</h3>
-                            <p>Submitted and reviewed on this date.</p>
+                            <p>Submitted on the selected dates.</p>
                         </div>
                     </div>
                     <table>

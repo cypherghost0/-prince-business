@@ -33,8 +33,16 @@ export function isLocalEnvironment(): boolean {
 }
 
 export function sessionIdleSeconds(): number {
-    return Math.max(60, Math.min(8 * 3600, envInt("SESSION_IDLE_MINUTES", 15) * 60));
+    return Math.max(60, Math.min(8 * 3600, envInt("SESSION_IDLE_MINUTES", 2) * 60));
 }
+
+/**
+ * Extra seconds the server waits past the idle limit. The browser sends a
+ * heartbeat at most every 10 seconds of activity, so the server's last-activity
+ * time can lag the user's last action by that much; without this grace the
+ * server could expire a session a few seconds before the browser signs out.
+ */
+export const SESSION_GRACE_SECONDS = 15;
 
 export function appName(): string {
     return env("APP_NAME", "Le Prince Business");

@@ -17,10 +17,12 @@ export type UserRow = {
     totp_last_counter: number | null;
     session_version: number;
     is_active: boolean;
+    failed_attempts: number;
+    locked_until: Date | null;
 };
 
 export const USER_COLUMNS = `id, username, name, email, role, password_hash, profile_json, two_factor_method,
-    totp_secret, totp_last_counter, session_version, is_active`;
+    totp_secret, totp_last_counter, session_version, is_active, failed_attempts, locked_until`;
 
 export const STAFF_ROLES = ["OWNER", "STOCK", "CASHIER", "JIBU", "WAITER", "AGENCY BANKING", "MTN EXPRESS SHOP", "AIRTEL MONEY SHOP"];
 
@@ -142,8 +144,14 @@ export function profileFields(profile: JsonMap): JsonMap {
 
 /* ---------- views ---------- */
 
+/** Whole seconds until a locked account unlocks itself; 0 when it is not locked. */
+export function lockSecondsLeft(row: { locked_until?: Date | null }): number {
+    const until = row.locked_until ? new Date(row.locked_until).getTime() : 0;
+    return Math.max(0, Math.ceil((until - Date.now()) / 1000));
+}
+
 export function publicUser(
-    row: Pick<UserRow, "id" | "username" | "name" | "role" | "email" | "profile_json">,
+    row: Pick<UserRow, "id" | "username" | "name" | "role" | "email" | "profile_json"> & { locked_until?: Date | null },
     includePrivate = false,
     includeContact = true
 ): JsonMap {
@@ -160,6 +168,8 @@ export function publicUser(
     }
     const result: JsonMap = { ...profile, id: Number(row.id), username: row.username, name: row.name, role: row.role };
     if (includeContact) result.email = row.email ?? "";
+    // Only IT (includePrivate) sees lock status, to unlock accounts.
+    if (includePrivate && lockSecondsLeft(row) > 0) result.lockedUntil = new Date(row.locked_until!).toISOString();
     return result;
 }
 

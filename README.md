@@ -54,7 +54,10 @@ All settings are environment variables (see `.env.example`).
 | `DATABASE_URL` | Supabase PostgreSQL connection string, without the password. |
 | `DATABASE_PASSWORD` | Supabase database password (Project Settings > Database). Paste it as-is. |
 | `DATABASE_CA_CERT` | Optional Supabase CA certificate, to verify the database server's certificate. |
-| `SESSION_IDLE_MINUTES` | Minutes of inactivity before sign-out (default 15). |
+| `SESSION_IDLE_MINUTES` | Minutes of inactivity before sign-out (default 2). A warning appears 30 seconds before; the server expires the session too. |
+| `LOGIN_MAX_FAILED_ATTEMPTS` / `LOGIN_LOCK_MINUTES` | Wrong passwords in a row before an account locks (default 3), and for how long (default 15). |
+| `CRON_SECRET` | Protects the daily sales summary endpoint. Required for the summary email. |
+| `DAILY_SUMMARY_EMAILS` | Comma-separated recipients of the daily sales summary. Empty: all active Owner and IT accounts with an email. |
 | `TWO_FACTOR_REQUIRED_ROLES` | For example `IT,OWNER`: these users must set up two-step verification at their next sign-in. |
 | `SMS_DRIVER` | `brevo`, `africastalking`, `twilio`, `log` or `none`. |
 | `MAIL_DRIVER` | `brevo`, `log` or `none`. |
@@ -80,6 +83,13 @@ All email is sent through the Brevo API (`MAIL_DRIVER=brevo`), from `MAIL_FROM_A
 
 The IT System Manager can check both channels under **Security → Test SMS and email delivery**.
 
+### Daily sales summary email
+
+`vercel.json` schedules `/api/cron/daily-sales-summary` at 22:05 UTC (00:05 in Kigali); it emails the previous day's
+sales (Africa/Kigali days). Vercel sends `CRON_SECRET` automatically. On another host, call it once a day with
+`curl -H "Authorization: Bearer $CRON_SECRET" https://YOUR-DOMAIN/api/cron/daily-sales-summary`.
+Add `?date=YYYY-MM-DD` for a specific day and `&force=1` to send a day again; otherwise each day is sent once.
+
 ### Mobile money (pawaPay)
 
 1. Create a pawaPay account and copy the sandbox API token.
@@ -97,6 +107,7 @@ For a local demo, `PAYMENT_DRIVER=fake` with `APP_ENV=local` completes a payment
 - **Passwords:** bcrypt, never returned by the API. Hashes from the PHP version keep working.
 - **Sessions:** stored in the database (only a hash of the cookie token), HttpOnly, SameSite=Strict cookies, and a CSRF token on every write. They expire after the configured idle time; a password reset signs the user out everywhere.
 - **Two-step verification:** authenticator app (TOTP), SMS or email under **Security**. Authenticator secrets are encrypted with `APP_KEY`, and a code cannot be used twice.
+- **Account lockout:** 3 wrong passwords in a row lock the account for 15 minutes, checked on the server (even the correct password is refused while locked). The user and IT are emailed; IT can unlock under **System Users**, and a password reset also unlocks. A successful sign-in resets the count.
 - **Sign-in throttling:** per IP address and per username + IP. The client IP is read from `x-forwarded-for`, so run the app behind a proxy that sets it (Vercel, nginx, Caddy).
 - **Server-side checks on data:** uploaded photos and PDFs are verified; staff cannot change their own name or username, approve their own stock requests, or change past sales; every sale must match the seller's stock prices and reduce that stock.
 - **HTTP headers:** Content-Security-Policy and the other security headers, set in `next.config.ts`.
