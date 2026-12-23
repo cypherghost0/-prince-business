@@ -9801,7 +9801,7 @@ window.addEventListener(
 );
 
 
-// Inactivity logout timeout comes from the server (SESSION_IDLE_MINUTES); 2 minutes by default.
+// Inactivity logout timeout comes from the server: always 2 minutes.
 // A warning appears 30 seconds before. Activity is reported to the server at most every
 // 10 seconds; the server allows a short grace period for that, so it never signs the user
 // out before this timer does.

@@ -54,7 +54,6 @@ All settings are environment variables (see `.env.example`).
 | `DATABASE_URL` | Supabase PostgreSQL connection string, without the password. |
 | `DATABASE_PASSWORD` | Supabase database password (Project Settings > Database). Paste it as-is. |
 | `DATABASE_CA_CERT` | Optional Supabase CA certificate, to verify the database server's certificate. |
-| `SESSION_IDLE_MINUTES` | Minutes of inactivity before sign-out (default 2). A warning appears 30 seconds before; the server expires the session too. |
 | `LOGIN_MAX_FAILED_ATTEMPTS` / `LOGIN_LOCK_MINUTES` | Wrong passwords in a row before an account locks (default 3), and for how long (default 15). |
 | `CRON_SECRET` | Protects the daily sales summary endpoint. Required for the summary email. |
 | `DAILY_SUMMARY_EMAILS` | Comma-separated recipients of the daily sales summary. Empty: all active Owner and IT accounts with an email. |
