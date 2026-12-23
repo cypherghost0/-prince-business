@@ -9931,9 +9931,7 @@ function endSessionOnLeave() {
     signedOutOnLeave = true;
     clearTimeout(inactivityTimer);
     hideSessionExpiryWarning();
-    localStorage.removeItem("bar_current_user");
-    localStorage.removeItem(SESSION_LAST_ACTIVITY_KEY);
-    window.backendEndSession();
+    window.backendLeaveSession();
 }
 
 
@@ -9950,12 +9948,13 @@ function setupInactivityTimeout() {
     window.addEventListener("touchstart", resetInactivityTimer);
     window.addEventListener("scroll", resetInactivityTimer, { passive: true });
 
-    // Leaving the app (switching tab or app, minimizing, closing) signs out at once.
+    // Leaving the app (switching tab or app, minimizing, closing) signs out.
+    // A refresh is not leaving: the new page reconnects before the server ends the session.
     document.addEventListener("visibilitychange", () => {
         if (document.hidden)
             endSessionOnLeave();
         else if (signedOutOnLeave)
-            location.reload();
+            logout();
         else
             expireInactiveSession();
     });

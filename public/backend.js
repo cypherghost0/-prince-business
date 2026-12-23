@@ -139,10 +139,11 @@
     };
 
     window.backendRequest = request;
-    // Ends the server session even while the page is closing (keepalive outlives the page).
+    // Tells the server the page went away, even while it is closing (keepalive outlives the page).
+    // The server ends the session unless the page comes back within seconds (a refresh).
     // Waits for pending saves first so a quick switch away never loses a save.
-    window.backendEndSession = function () {
-        const send = () => fetch(`${apiUrl}?action=auth/logout`, {
+    window.backendLeaveSession = function () {
+        const send = () => fetch(`${apiUrl}?action=auth/leave`, {
             method: "POST",
             credentials: "same-origin",
             keepalive: true,

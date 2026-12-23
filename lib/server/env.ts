@@ -45,6 +45,9 @@ export function sessionIdleSeconds(): number {
  */
 export const SESSION_GRACE_SECONDS = 15;
 
+/** How long a page that went away has to come back (a refresh) before its session ends. */
+export const SESSION_LEAVE_SECONDS = 20;
+
 export function appName(): string {
     return env("APP_NAME", "Le Prince Business");
 }
