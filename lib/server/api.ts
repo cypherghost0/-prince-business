@@ -2,7 +2,7 @@ import "server-only";
 import { randomInt, randomUUID } from "node:crypto";
 import { NextResponse, after, type NextRequest } from "next/server";
 import { query, transaction, isUniqueViolation } from "./db";
-import { appName, appTimeZone, envInt, envList, sessionIdleSeconds } from "./env";
+import { SESSION_GRACE_SECONDS, appName, appTimeZone, env, envInt, envList, sessionIdleSeconds } from "./env";
 import { ApiError, fail } from "./errors";
 import {
     burnPasswordCheck, decryptSecret, encryptSecret, hashPassword, randomHex, safeEqual, sha256Hex, verifyPassword,
@@ -15,13 +15,14 @@ import {
     PAYMENT_PROVIDERS, failureMessageFor, fetchDepositStatus, initiateDeposit, isUuid, paymentCurrency, paymentDriver,
     predictProvider, type PaymentRow,
 } from "./payments";
+import { businessDate, isDateKey, previousDate, sendDailySalesSummary } from "./reports";
 import { Session, type CodeSlot } from "./session";
 import {
     SALES_ROLES, canWriteInventories, canWriteProducts, canWriteStateKey, filterStateForUser, isOwnerRole,
     mergeScopedState, nameIsUnique, roleCode, stateDefaults, validateScopedWrites, type Scope,
 } from "./state";
 import {
-    PASSWORD_RULE, STAFF_ROLES, USER_COLUMNS, byteLength, passwordIsStrong, profileFields, profileOf, publicUser,
+    PASSWORD_RULE, STAFF_ROLES, USER_COLUMNS, byteLength, lockSecondsLeft, passwordIsStrong, profileFields, profileOf, publicUser,
     sanitizeProfile, selfUser, twoFactorSetupRequired, validateEmail, validateRegistrationFile, type UserRow,
 } from "./users";
 import { normalizedJson, numberValue, type JsonMap } from "./values";
@@ -142,7 +143,7 @@ class Context {
         };
         if (!data.user_id) return unauthenticated("Please sign in again.");
 
-        if (Date.now() / 1000 - (data.last_activity ?? 0) > sessionIdleSeconds()) {
+        if (Date.now() / 1000 - (data.last_activity ?? 0) > sessionIdleSeconds() + SESSION_GRACE_SECONDS) {
             this.session.reset();
             return unauthenticated("Your session expired. Please sign in again.");
         }
@@ -172,8 +173,8 @@ class Context {
     }
 
     /**
-     * Throttles by client IP (and username where given) instead of locking the
-     * account itself, so nobody can lock a colleague out by guessing on purpose.
+     * Throttles by client IP (and username where given). This is separate from
+     * the per-account lockout after LOGIN_MAX_FAILED_ATTEMPTS wrong passwords.
      */
     async throttle(kind: string, limit: number, minutes: number, username: string | null = null): Promise<void> {
         let sql = "SELECT COUNT(*)::int AS count FROM auth_attempts WHERE kind = $1 AND ip = $2 AND created_at > now() - make_interval(mins => $3)";
@@ -201,7 +202,7 @@ async function userByUsername(username: string): Promise<UserRow | null> {
 
 async function activeUsers(): Promise<UserRow[]> {
     const result = await query<UserRow>(
-        "SELECT id, username, name, email, role, profile_json FROM users WHERE is_active ORDER BY name, id"
+        "SELECT id, username, name, email, role, profile_json, locked_until FROM users WHERE is_active ORDER BY name, id"
     );
     return result.rows;
 }
@@ -213,6 +214,61 @@ async function notifyRole(role: string, subject: string, message: string): Promi
     } catch (error) {
         console.error("Role notification failed:", (error as Error).message);
     }
+}
+
+/* ---------- account lockout ---------- */
+
+const maxFailedPasswords = () => Math.max(1, envInt("LOGIN_MAX_FAILED_ATTEMPTS", 3));
+const lockMinutes = () => Math.max(1, envInt("LOGIN_LOCK_MINUTES", 15));
+
+function lockedMessage(seconds: number): string {
+    const minutes = Math.max(1, Math.ceil(seconds / 60));
+    return `This account is locked after too many wrong passwords. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}, or ask the IT System Manager to unlock it.`;
+}
+
+/**
+ * Counts a wrong password. The row lock taken by UPDATE makes concurrent wrong
+ * guesses count one by one. Returns true when this guess locked the account;
+ * the counter starts again from zero once the lock ends.
+ */
+async function recordWrongPassword(user: UserRow): Promise<boolean> {
+    const result = await query<{ locked: boolean }>(
+        `UPDATE users SET
+            failed_attempts = CASE WHEN failed_attempts + 1 >= $2 THEN 0 ELSE failed_attempts + 1 END,
+            locked_until = CASE WHEN failed_attempts + 1 >= $2 THEN now() + make_interval(mins => $3) ELSE locked_until END
+         WHERE id = $1 AND (locked_until IS NULL OR locked_until <= now())
+         RETURNING coalesce(locked_until > now(), false) AS locked`,
+        [user.id, maxFailedPasswords(), lockMinutes()]
+    );
+    return Boolean(result.rows[0]?.locked);
+}
+
+/** Emails the account holder and IT that an account was locked, after the response is sent. */
+function sendLockoutAlerts(ctx: Context, user: UserRow): void {
+    if (!emailAvailable()) return;
+    const details = ctx.signInDetails();
+    const minutes = lockMinutes();
+    after(async () => {
+        try {
+            if (user.email) {
+                await sendEmail(user.email, "Your Le Prince Business account was locked",
+                    `Hello ${user.name},\n\nYour account "${user.username}" was locked for ${minutes} minutes after ${maxFailedPasswords()} wrong passwords in a row.\n\n` +
+                    `Last attempt:\n${details}\n\nIf this was you, wait ${minutes} minutes or ask the IT System Manager to unlock it. ` +
+                    "If it was not you, someone may be trying to guess your password: ask IT to reset it.");
+            }
+            const admins = await query<{ email: string }>(
+                "SELECT email FROM users WHERE role = 'IT' AND is_active AND email IS NOT NULL AND email <> '' AND id <> $1",
+                [user.id]
+            );
+            for (const admin of admins.rows) {
+                await sendEmail(admin.email, `Account locked: ${user.username}`,
+                    `The account "${user.username}" (${user.name}, ${user.role}) was locked for ${minutes} minutes after ${maxFailedPasswords()} wrong passwords in a row.\n\n` +
+                    `Last attempt:\n${details}\n\nYou can unlock it under System Users.`);
+            }
+        } catch (error) {
+            console.error("Lockout alert email failed:", (error as Error).message);
+        }
+    });
 }
 
 /** Formats a timestamp as plain "YYYY-MM-DD HH:MM:SS" in the business time zone. */
@@ -310,6 +366,7 @@ function clientConfig(): JsonMap {
     return {
         appName: appName(),
         sessionIdleSeconds: sessionIdleSeconds(),
+        timeZone: appTimeZone(),
         twoFactor: { totp: true, sms: smsAvailable(), email: emailAvailable() },
         payments: {
             enabled: paymentDriver() !== "none",
@@ -331,6 +388,10 @@ async function completeLogin(ctx: Context, user: UserRow): Promise<JsonMap> {
     await query("DELETE FROM auth_attempts WHERE kind IN ('login', '2fa') AND username = $1 AND ip = $2", [
         user.username.toLowerCase(), ctx.ip,
     ]);
+    await query(
+        "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = $1 AND (failed_attempts <> 0 OR locked_until IS NOT NULL)",
+        [user.id]
+    );
     sendSignInAlert(ctx, user);
     return { user: selfUser(user), csrf: data.csrf, config: clientConfig() };
 }
@@ -490,6 +551,18 @@ async function handle(ctx: Context): Promise<Result> {
         return { payload: { ok: true } };
     }
 
+    if (action === "cron/daily-sales-summary" && (method === "GET" || method === "POST")) {
+        // Called by a scheduler (vercel.json crons) with "Authorization: Bearer <CRON_SECRET>".
+        const secret = env("CRON_SECRET");
+        if (secret === "") fail("CRON_SECRET is not set on the server.", 503);
+        if (!safeEqual(`Bearer ${secret}`, ctx.request.headers.get("authorization") ?? "")) fail("Unauthorized.", 401);
+        const params = ctx.request.nextUrl.searchParams;
+        // Default: yesterday in the business time zone, so the whole day is included.
+        const date = params.get("date") ?? previousDate(businessDate(new Date()));
+        if (!isDateKey(date)) fail("date must be YYYY-MM-DD.", 422);
+        return { payload: await sendDailySalesSummary(date, params.get("force") === "1") };
+    }
+
     if (action === "payments/deposits" && method === "POST") {
         const user = await ctx.requireRole(SALES_ROLES);
         ctx.requireCsrf();
@@ -603,10 +676,20 @@ async function handle(ctx: Context): Promise<Result> {
         await ctx.throttle("login", 5, 15, username);
 
         const user = await userByUsername(username);
+        if (user && user.is_active && lockSecondsLeft(user) > 0) {
+            // Locked: refuse even a correct password, without checking it.
+            await burnPasswordCheck(password);
+            await ctx.recordAttempt("login", username);
+            fail(lockedMessage(lockSecondsLeft(user)), 423);
+        }
         if (!user) await burnPasswordCheck(password);
         const valid = Boolean(user && user.is_active && (await verifyPassword(password, user.password_hash)));
         if (!valid || !user) {
             await ctx.recordAttempt("login", username);
+            if (user && user.is_active && (await recordWrongPassword(user))) {
+                sendLockoutAlerts(ctx, user);
+                fail(lockedMessage(lockMinutes() * 60), 423);
+            }
             fail("Invalid username or password.", 401);
         }
 
@@ -918,6 +1001,19 @@ async function handle(ctx: Context): Promise<Result> {
         if (!target) fail("User account was not found.", 404);
         if (isOwnerRole(target)) fail("Business Owner and IT accounts are protected.", 403);
         await query("DELETE FROM users WHERE id = $1", [target.id]);
+        return { payload: { ok: true } };
+    }
+
+    if ((match = action.match(/^users\/([0-9]+)\/unlock$/)) && method === "POST") {
+        await ctx.requireRole(["IT"]);
+        ctx.requireCsrf();
+        const updated = await query<{ username: string }>(
+            "UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = $1 RETURNING username",
+            [Number(match[1])]
+        );
+        if (!updated.rowCount) fail("User account was not found.", 404);
+        // Also clear the per-username sign-in throttle so the user can sign in straight away.
+        await query("DELETE FROM auth_attempts WHERE kind = 'login' AND username = $1", [updated.rows[0].username.toLowerCase()]);
         return { payload: { ok: true } };
     }
 

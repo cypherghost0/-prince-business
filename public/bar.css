@@ -534,6 +534,40 @@ a:focus-visible {
     text-align: center;
 }
 
+.today-sales-stats {
+    display: flex;
+    gap: 24px;
+    margin: 0;
+}
+
+.today-sales-stats dt {
+    color: #6b7280;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.today-sales-stats dd {
+    margin: 2px 0 0;
+    color: #111827;
+    font-size: 20px;
+    font-weight: 700;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.today-sales-note {
+    margin-top: 10px;
+    color: #6b7280;
+    font-size: 13px;
+}
+
+@media (max-width: 520px) {
+    .dashboard-today-sales .dashboard-out-of-stock-heading {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+
 .stock-manager-dashboard-cards {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2005,6 +2039,7 @@ tbody tr:hover {
     }
 
     body.print-managed-reports #managedAccountReportsPage .page-header button,
+    body.print-managed-reports #managedAccountReportsPage .report-date-filter,
     body.print-managed-reports #managedAccountReportsPage .activity-date-filter {
         display: none !important;
     }
@@ -3506,6 +3541,140 @@ tbody tr:hover {
 .activity-date-filter input:focus {
     outline: 2px solid rgba(37, 99, 235, .18);
     border-color: #2563eb;
+}
+
+/* Report date selection: a From-To range or a list of specific days. */
+.report-date-filter {
+    display: grid;
+    gap: 8px;
+    min-width: 260px;
+}
+
+.report-date-modes {
+    display: inline-flex;
+    width: max-content;
+    padding: 3px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #f8fafc;
+}
+
+.report-date-mode {
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #475569;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.report-date-mode[aria-pressed="true"] {
+    background: #fff;
+    color: #172033;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .12);
+}
+
+.report-date-range,
+.report-date-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px;
+}
+
+.report-date-filter label {
+    display: grid;
+    gap: 4px;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.report-date-filter input {
+    min-height: 40px;
+    padding: 7px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #fff;
+    color: #172033;
+}
+
+.report-date-filter input:focus,
+.report-date-mode:focus-visible,
+.report-date-chip button:focus-visible {
+    outline: 2px solid rgba(37, 99, 235, .35);
+    border-color: #2563eb;
+}
+
+.report-date-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 100%;
+}
+
+.report-date-chips:empty::before {
+    content: "No dates added yet.";
+    color: #64748b;
+    font-size: 13px;
+}
+
+.report-date-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 4px 3px 10px;
+    border: 1px solid #bfdbfe;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1e3a8a;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+.report-date-chip button {
+    width: 22px;
+    height: 22px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #1e3a8a;
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.report-date-chip button:hover {
+    background: #dbeafe;
+}
+
+.report-date-error {
+    color: #b42318;
+    font-size: 13px;
+}
+
+.report-day-breakdown td:not(:first-child),
+.report-day-breakdown th:not(:first-child) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.report-day-breakdown .report-day-total td {
+    font-weight: 700;
+    border-top: 2px solid #e2e8f0;
+}
+
+@media (max-width: 640px) {
+    .report-date-filter {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .report-date-range label {
+        flex: 1 1 140px;
+    }
 }
 
 .owner-activity-summary {

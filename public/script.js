@@ -180,6 +180,201 @@ function todayKey() {
 }
 
 
+/* ---------- Business time zone (Africa/Kigali unless APP_TIMEZONE says otherwise) ---------- */
+
+function businessTimeZone() {
+    return window.appConfig?.timeZone || "Africa/Kigali";
+}
+
+/** YYYY-MM-DD of a moment in the business time zone. */
+function businessDateKey(moment = new Date()) {
+    const parts = Object.fromEntries(
+        new Intl.DateTimeFormat("en-US", {
+            timeZone: businessTimeZone(), year: "numeric", month: "2-digit", day: "2-digit"
+        }).formatToParts(moment).map(part => [part.type, part.value])
+    );
+    return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+/** A sale's id is the Date.now() of the moment it was recorded. */
+function saleTimestamp(sale) {
+    const id = Number(sale && sale.id);
+    return Number.isFinite(id) && id > 1e12 && id < 1e13 ? id : null;
+}
+
+/** The business-time-zone day of a sale (older records without a timestamp keep their dateKey). */
+function saleDayKey(sale) {
+    const timestamp = saleTimestamp(sale);
+    return timestamp ? businessDateKey(new Date(timestamp)) : String((sale && sale.dateKey) || "");
+}
+
+/* ---------- Report date selection: a From-To range or several specific days ---------- */
+
+const MAX_REPORT_DAYS = 366;
+const reportDateFilters = {};
+
+function shiftDateKey(dateKey, days) {
+    const date = new Date(`${dateKey}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+}
+
+function formatDateKey(dateKey) {
+    const date = new Date(`${dateKey}T00:00:00Z`);
+    return Number.isNaN(date.getTime())
+        ? dateKey
+        : new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(date);
+}
+
+function reportDateField(filter, name) {
+    return filter.root.querySelector(`[data-field="${name}"]`);
+}
+
+function syncReportDateFilter(filter) {
+    filter.root.querySelectorAll("[data-mode]").forEach(button =>
+        button.setAttribute("aria-pressed", String(button.dataset.mode === filter.mode))
+    );
+    filter.root.querySelectorAll("[data-panel]").forEach(panel =>
+        panel.classList.toggle("hidden", panel.dataset.panel !== filter.mode)
+    );
+    reportDateField(filter, "chips").innerHTML = filter.dates.map(dateKey => `
+        <span class="report-date-chip">${safe(formatDateKey(dateKey))}<button type="button" data-date="${safe(dateKey)}" aria-label="Remove ${safe(formatDateKey(dateKey))}">×</button></span>
+    `).join("");
+}
+
+/**
+ * Wires a .report-date-filter once. On first use the range is set to today
+ * (business time zone) when defaultToday is true. Returns the filter state.
+ */
+function ensureReportDateFilter(id, onChange, defaultToday) {
+
+    if (reportDateFilters[id])
+        return reportDateFilters[id];
+
+    const root = document.getElementById(id);
+    if (!root)
+        return null;
+
+    const filter = { id, root, mode: "range", dates: [] };
+    reportDateFilters[id] = filter;
+
+    root.querySelectorAll("[data-mode]").forEach(button => button.addEventListener("click", () => {
+        filter.mode = button.dataset.mode;
+        syncReportDateFilter(filter);
+        onChange();
+    }));
+    reportDateField(filter, "from").addEventListener("change", onChange);
+    reportDateField(filter, "to").addEventListener("change", onChange);
+    reportDateField(filter, "pick").addEventListener("change", event => {
+        const value = event.target.value;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(value) && !filter.dates.includes(value)) {
+            filter.dates.push(value);
+            filter.dates.sort();
+        }
+        event.target.value = "";
+        syncReportDateFilter(filter);
+        onChange();
+    });
+    reportDateField(filter, "chips").addEventListener("click", event => {
+        const button = event.target.closest("button[data-date]");
+        if (!button)
+            return;
+        filter.dates = filter.dates.filter(dateKey => dateKey !== button.dataset.date);
+        syncReportDateFilter(filter);
+        onChange();
+    });
+
+    if (defaultToday)
+        setReportDateRange(id, businessDateKey(), businessDateKey());
+    syncReportDateFilter(filter);
+    return filter;
+}
+
+function setReportDateRange(id, from, to) {
+    const filter = reportDateFilters[id];
+    if (!filter)
+        return;
+    filter.mode = "range";
+    filter.dates = [];
+    reportDateField(filter, "from").value = from;
+    reportDateField(filter, "to").value = to;
+    syncReportDateFilter(filter);
+}
+
+/**
+ * The selected days, oldest first. days is null when nothing is selected and
+ * allowAll is true (every date). error explains an invalid selection.
+ */
+function readReportDateFilter(id, allowAll = false) {
+
+    const filter = reportDateFilters[id];
+    let result;
+
+    if (!filter) {
+        result = { days: [], error: "" };
+    } else if (filter.mode === "dates") {
+        result = filter.dates.length
+            ? { days: filter.dates.slice(), error: "" }
+            : allowAll ? { days: null, error: "" } : { days: [], error: "Add at least one date." };
+    } else {
+        const from = reportDateField(filter, "from").value;
+        const to = reportDateField(filter, "to").value;
+        if (!from && !to) {
+            result = allowAll ? { days: null, error: "" } : { days: [], error: "Choose a From and To date." };
+        } else {
+            const start = from || to;
+            const end = to || from;
+            if (start > end) {
+                result = { days: [], error: "The From date must be on or before the To date." };
+            } else {
+                const days = [];
+                for (let day = start; day <= end && days.length <= MAX_REPORT_DAYS; day = shiftDateKey(day, 1))
+                    days.push(day);
+                result = days.length > MAX_REPORT_DAYS
+                    ? { days: [], error: `Choose a range of up to ${MAX_REPORT_DAYS} days.` }
+                    : { days, error: "" };
+            }
+        }
+    }
+
+    if (filter) {
+        const errorElement = reportDateField(filter, "error");
+        errorElement.textContent = result.error;
+        errorElement.classList.toggle("hidden", !result.error);
+    }
+    return result;
+}
+
+/** Per-day rows plus a combined total row. rows: [{ date, cells: [html, ...] }], totals: [html, ...]. */
+function renderDayBreakdown(tbodyId, rows, totals, emptyText) {
+    const tbody = document.getElementById(tbodyId);
+    if (!tbody)
+        return;
+    const columnCount = totals.length + 1;
+    tbody.innerHTML = rows.length
+        ? rows.map(row => `
+            <tr>
+                <td>${safe(formatDateKey(row.date))}</td>
+                ${row.cells.map(cell => `<td>${cell}</td>`).join("")}
+            </tr>
+        `).join("") + (rows.length > 1 ? `
+            <tr class="report-day-total">
+                <td><strong>Total (${rows.length} days)</strong></td>
+                ${totals.map(cell => `<td><strong>${cell}</strong></td>`).join("")}
+            </tr>
+        ` : "")
+        : `<tr><td colspan="${columnCount}" class="activity-empty">${safe(emptyText)}</td></tr>`;
+}
+
+
+function saleTimeLabel(sale) {
+    const timestamp = saleTimestamp(sale);
+    return timestamp
+        ? new Intl.DateTimeFormat("en-GB", { timeZone: businessTimeZone(), hour: "2-digit", minute: "2-digit" }).format(new Date(timestamp))
+        : String(sale.date || "-");
+}
+
+
 function logActivity(type, description) {
 
     activityLog.push({
@@ -1487,9 +1682,6 @@ function showPage(pageId) {
     if (pageId === "cashierDailyPage") {
         if (!currentUser || !salesInventoryRoles.includes(currentUser.role))
             return;
-        const dateInput = document.getElementById("cashierActivityDate");
-        if (dateInput && !dateInput.value)
-            dateInput.value = todayKey();
         renderCashierDailyActivity();
     }
 
@@ -5434,9 +5626,27 @@ function renderUsers() {
         roleCell.textContent = getRoleName(role) || role;
 
         const accessCell = document.createElement("td");
-        accessCell.textContent = "Server-managed";
+        const lockedUntil = account.lockedUntil ? new Date(account.lockedUntil) : null;
+        const isLocked = Boolean(lockedUntil && lockedUntil.getTime() > Date.now());
+        if (isLocked) {
+            const badge = document.createElement("span");
+            badge.className = "status rejected";
+            badge.textContent = "Locked";
+            accessCell.appendChild(badge);
+            accessCell.append(` until ${lockedUntil.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`);
+        } else {
+            accessCell.textContent = "Active";
+        }
 
         const actionCell = document.createElement("td");
+
+        if (isLocked) {
+            const unlockButton = document.createElement("button");
+            unlockButton.className = "action-button edit";
+            unlockButton.textContent = "Unlock";
+            unlockButton.onclick = () => unlockUserAccount(account, unlockButton);
+            actionCell.appendChild(unlockButton);
+        }
 
         const resetButton = document.createElement("button");
         resetButton.className = "action-button edit";
@@ -5513,11 +5723,34 @@ async function resetUserPassword(username) {
             body: { username, password, resetTwoFactor }
         });
         showToast(`Password for ${username} was reset${resetTwoFactor ? " and two-step verification was turned off" : ""}. They were notified by SMS/email when configured.`, "success");
+        // A password reset also unlocks the account on the server.
+        workers.forEach(worker => {
+            if (String(worker.username).toLowerCase() === String(username).toLowerCase())
+                delete worker.lockedUntil;
+        });
         renderUsers();
     } catch (error) {
         showToast(error.message, "error");
     }
 }
+
+async function unlockUserAccount(account, button) {
+
+    button.disabled = true;
+    button.textContent = "Unlocking…";
+    try {
+        await window.backendRequest(`users/${encodeURIComponent(account.id)}/unlock`, { method: "POST", body: {} });
+    } catch (error) {
+        button.disabled = false;
+        button.textContent = "Unlock";
+        showToast(error.message, "error");
+        return;
+    }
+    delete account.lockedUntil;
+    showToast(`${account.name}'s account was unlocked. They can sign in now.`, "success");
+    renderUsers();
+}
+
 
 async function renderPasswordResetRequests() {
     const table = document.getElementById("passwordResetRequestsTable");
@@ -7402,6 +7635,54 @@ document.getElementById("startupCapitalForm").addEventListener("submit", functio
 });
 
 
+const TODAY_SALES_ROLES = ["IT", "OWNER", "CASHIER", "JIBU", "MTN EXPRESS SHOP", "AIRTEL MONEY SHOP"];
+const TODAY_SALES_LIMIT = 100;
+
+/** Dashboard "Today's Sales": today in the business time zone, for the sales this user may see. */
+function renderTodaySales(scopedSales) {
+
+    const section = document.getElementById("dashboardTodaySales");
+    if (!section)
+        return;
+
+    const visible = Boolean(currentUser && TODAY_SALES_ROLES.includes(currentUser.role));
+    section.classList.toggle("hidden", !visible);
+    if (!visible)
+        return;
+
+    const today = businessDateKey();
+    const todaySales = scopedSales
+        .filter(sale => saleDayKey(sale) === today)
+        .sort((a, b) => (saleTimestamp(b) || 0) - (saleTimestamp(a) || 0));
+    const total = todaySales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
+
+    document.getElementById("dashboardTodaySalesDate").textContent =
+        `${new Intl.DateTimeFormat("en-GB", { timeZone: businessTimeZone(), dateStyle: "full" }).format(new Date())} · ${businessTimeZone()} time`;
+    document.getElementById("dashboardTodaySalesTotal").textContent = money(total);
+    document.getElementById("dashboardTodaySalesCount").textContent = todaySales.length;
+
+    const empty = todaySales.length === 0;
+    document.getElementById("dashboardTodaySalesTableWrap").classList.toggle("hidden", empty);
+    document.getElementById("dashboardTodaySalesEmpty").classList.toggle("hidden", !empty);
+
+    const note = document.getElementById("dashboardTodaySalesNote");
+    note.classList.toggle("hidden", todaySales.length <= TODAY_SALES_LIMIT);
+    note.textContent = `Showing the latest ${TODAY_SALES_LIMIT} of ${todaySales.length} sales. See Daily Activities for all of them.`;
+
+    document.getElementById("dashboardTodaySalesList").innerHTML = todaySales
+        .slice(0, TODAY_SALES_LIMIT)
+        .map(sale => `
+            <tr>
+                <td>${safe(saleTimeLabel(sale))}</td>
+                <td>${safe(sale.cashier || "-")}</td>
+                <td>${(sale.items || []).map(item => `${safe(item.name)} × ${Number(item.quantity) || 0}`).join(", ") || "-"}</td>
+                <td>${sale.paymentMethod === "MOBILE_MONEY" ? "Mobile money" : "Cash"}</td>
+                <td>${money(sale.total || 0)}</td>
+            </tr>
+        `).join("");
+}
+
+
 function updateDashboard() {
 
     renderJibuDashboardStock();
@@ -7471,6 +7752,8 @@ function updateDashboard() {
             ? "My Total Sales"
             : "Total Sales";
     }
+
+    renderTodaySales(ownSales);
 
 
     const outOfStockProducts =
@@ -8271,31 +8554,52 @@ function renderCashierDailyActivity() {
     if (!currentUser)
         return;
 
-    const selectedDate = document.getElementById("cashierActivityDate")?.value || todayKey();
+    ensureReportDateFilter("cashierActivityDates", renderCashierDailyActivity, true);
+    const { days, error } = readReportDateFilter("cashierActivityDates");
+    const daySet = new Set(days || []);
     const salesTable = document.getElementById("cashierDailySalesTable");
     const requestsTable = document.getElementById("cashierDailyRequestsTable");
+    const emptyText = what => error || `No ${what} for the selected dates.`;
 
-    const dailySales = sales
+    const periodSales = sales
         .filter(sale =>
             (sale.cashierUsername
                 ? sale.cashierUsername === currentUser.username
-                : sale.cashier === currentUser.name) && sale.dateKey === selectedDate
+                : sale.cashier === currentUser.name) && daySet.has(saleDayKey(sale))
         )
         .slice()
         .reverse();
 
-    const dailyRequests = stockRequests
+    const periodRequests = stockRequests
         .filter(request =>
             (request.requestedByUsername
                 ? request.requestedByUsername === currentUser.username
-                : request.requestedBy === currentUser.name) && request.dateKey === selectedDate
+                : request.requestedBy === currentUser.name) && daySet.has(request.dateKey)
         )
         .slice()
         .reverse();
 
+    const perDay = new Map((days || []).map(day => [day, { count: 0, total: 0 }]));
+    periodSales.forEach(sale => {
+        const entry = perDay.get(saleDayKey(sale));
+        entry.count += 1;
+        entry.total += Number(sale.total || 0);
+    });
+    const periodTotal = periodSales.reduce((total, sale) => total + Number(sale.total || 0), 0);
+
+    document.getElementById("cashierPeriodSalesCount").textContent = periodSales.length;
+    document.getElementById("cashierPeriodSalesTotal").textContent = money(periodTotal);
+    document.getElementById("cashierPeriodDays").textContent = perDay.size;
+    renderDayBreakdown(
+        "cashierDailyBreakdown",
+        [...perDay.entries()].map(([day, entry]) => ({ date: day, cells: [entry.count, money(entry.total)] })),
+        [periodSales.length, money(periodTotal)],
+        emptyText("sales")
+    );
+
     if (salesTable) {
-        salesTable.innerHTML = dailySales.length
-            ? dailySales.map(sale => `
+        salesTable.innerHTML = periodSales.length
+            ? periodSales.map(sale => `
                 <tr>
                     <td>${safe(sale.date)}</td>
                     <td>${sale.items.map(item => `${safe(item.name)} x ${safe(item.quantity)}`).join(", ")}</td>
@@ -8304,12 +8608,12 @@ function renderCashierDailyActivity() {
                     <td>${money(sale.change)}</td>
                 </tr>
             `).join("")
-            : `<tr><td colspan="5">No sales for this date.</td></tr>`;
+            : `<tr><td colspan="5">${safe(emptyText("sales"))}</td></tr>`;
     }
 
     if (requestsTable) {
-        requestsTable.innerHTML = dailyRequests.length
-            ? dailyRequests.map(request => `
+        requestsTable.innerHTML = periodRequests.length
+            ? periodRequests.map(request => `
                 <tr>
                     <td>${safe(request.dateTime)}</td>
                     <td>${safe(request.productName)}</td>
@@ -8319,7 +8623,7 @@ function renderCashierDailyActivity() {
                     <td>${safe(request.approvedBy || "-")}</td>
                 </tr>
             `).join("")
-            : `<tr><td colspan="6">No stock requests for this date.</td></tr>`;
+            : `<tr><td colspan="6">${safe(emptyText("stock requests"))}</td></tr>`;
     }
 }
 
@@ -8592,13 +8896,13 @@ function openManagedAccountReports(role) {
 
     selectedManagedAccountRole = role;
     const title = document.getElementById("managedAccountReportsTitle");
-    const dateInput = document.getElementById("managedAccountReportDate");
 
     if (title)
         title.textContent = `${role} Reports`;
 
-    if (dateInput && !dateInput.value)
-        dateInput.value = todayKey();
+    const filter = ensureReportDateFilter("managedAccountReportDates", renderManagedAccountReports, false);
+    if (filter && readReportDateFilter("managedAccountReportDates", true).days === null)
+        setReportDateRange("managedAccountReportDates", businessDateKey(), businessDateKey());
 
     showPage("managedAccountReportsPage");
 }
@@ -8610,13 +8914,12 @@ function openAllManagedAccountReports() {
 
     selectedManagedAccountRole = "ALL";
     const title = document.getElementById("managedAccountReportsTitle");
-    const dateInput = document.getElementById("managedAccountReportDate");
 
     if (title)
         title.textContent = "All Business Account Reports";
 
-    if (dateInput)
-        dateInput.value = "";
+    if (ensureReportDateFilter("managedAccountReportDates", renderManagedAccountReports, false))
+        setReportDateRange("managedAccountReportDates", "", "");
 
     showPage("managedAccountReportsPage");
 }
@@ -8627,13 +8930,15 @@ function renderManagedAccountReports() {
     if (!currentUser || currentUser.role !== "OWNER")
         return;
 
-    const date = document.getElementById("managedAccountReportDate")?.value || "";
+    ensureReportDateFilter("managedAccountReportDates", renderManagedAccountReports, false);
+    const { days, error } = readReportDateFilter("managedAccountReportDates", true);
+    const daySet = days ? new Set(days) : null;
     const table = document.getElementById("managedAccountReportsTable");
     const reports = businessReports.filter(report =>
         (selectedManagedAccountRole === "ALL"
             ? managedBusinessAccountRoles.includes(report.accountRole)
             : report.accountRole === selectedManagedAccountRole) &&
-        (!date || report.reportDate === date)
+        (!daySet || daySet.has(report.reportDate))
     );
     const sortedReports = reports.slice().sort((a, b) =>
         (b.reportDate || "").localeCompare(a.reportDate || "") ||
@@ -8646,6 +8951,28 @@ function renderManagedAccountReports() {
     );
     document.getElementById("managedReportExpenses").textContent = money(
         reports.reduce((total, report) => total + Number(report.totalExpenses || 0), 0)
+    );
+
+    // Selected days (or, with no selection, every day that has a report), newest first.
+    const breakdownDays = (days || [...new Set(reports.map(report => report.reportDate).filter(Boolean))].sort()).slice().reverse();
+    const perDay = new Map(breakdownDays.map(day => [day, { count: 0, received: 0, expenses: 0 }]));
+    reports.forEach(report => {
+        const entry = perDay.get(report.reportDate);
+        if (!entry)
+            return;
+        entry.count += 1;
+        entry.received += Number(report.totalReceived || 0);
+        entry.expenses += Number(report.totalExpenses || 0);
+    });
+    const sumOf = key => [...perDay.values()].reduce((total, entry) => total + entry[key], 0);
+    renderDayBreakdown(
+        "managedReportBreakdown",
+        breakdownDays.map(day => {
+            const entry = perDay.get(day);
+            return { date: day, cells: [entry.count, money(entry.received), money(entry.expenses)] };
+        }),
+        [sumOf("count"), money(sumOf("received")), money(sumOf("expenses"))],
+        error || "No reports submitted yet."
     );
 
     table.innerHTML = sortedReports.length
@@ -8681,7 +9008,7 @@ function renderManagedAccountReports() {
                 </tr>
             `;
         }).join("")
-        : `<tr><td colspan="9">No reports submitted${date ? ` for ${safe(date)}` : ""}.</td></tr>`;
+        : `<tr><td colspan="9">${error ? safe(error) : `No reports submitted${days ? " for the selected dates" : ""}.`}</td></tr>`;
 }
 
 
@@ -9332,39 +9659,47 @@ document.getElementById("businessReportForm").addEventListener("submit", functio
 
 function renderDailyActivities() {
 
-    const dateInput =
-        document.getElementById("activityDate");
-
-    if (!dateInput)
+    if (!ensureReportDateFilter("activityDates", renderDailyActivities, true))
         return;
 
-    if (!dateInput.value)
-        dateInput.value = todayKey();
-
-    const selectedDate =
-        dateInput.value;
+    const { days, error } = readReportDateFilter("activityDates");
+    const daySet = new Set(days || []);
+    const emptyText = what => error || `No ${what} for the selected dates.`;
 
     const daySales = sales
-        .filter(sale => (sale.dateKey || "") === selectedDate)
+        .filter(sale => daySet.has(saleDayKey(sale)))
         .slice()
         .reverse();
     const dayRequests = stockRequests
-        .filter(request => (request.dateKey || "") === selectedDate)
+        .filter(request => daySet.has(request.dateKey || ""))
         .slice()
         .reverse();
     const dayLog = activityLog
-        .filter(entry => entry.dateKey === selectedDate)
+        .filter(entry => daySet.has(entry.dateKey))
         .slice()
         .reverse();
 
+    // Per-day figures for the breakdown, and the combined set of active staff.
+    const perDay = new Map((days || []).map(day => [day, { sales: 0, amount: 0, requests: 0, staff: new Set() }]));
     const activeStaff = new Set();
-    daySales.forEach(sale => activeStaff.add(sale.cashier || sale.cashierUsername));
-    dayRequests.forEach(request => activeStaff.add(request.requestedBy || request.requestedByUsername));
-    dayLog.forEach(entry => {
-        if (entry.by && entry.by !== "System")
-            activeStaff.add(entry.by);
+    const addStaff = (day, name) => {
+        if (!name || name === "System")
+            return;
+        activeStaff.add(name);
+        perDay.get(day)?.staff.add(name);
+    };
+    daySales.forEach(sale => {
+        const day = saleDayKey(sale);
+        const entry = perDay.get(day);
+        entry.sales += 1;
+        entry.amount += Number(sale.total || 0);
+        addStaff(day, sale.cashier || sale.cashierUsername);
     });
-    activeStaff.delete(undefined);
+    dayRequests.forEach(request => {
+        perDay.get(request.dateKey).requests += 1;
+        addStaff(request.dateKey, request.requestedBy || request.requestedByUsername);
+    });
+    dayLog.forEach(entry => addStaff(entry.dateKey, entry.by));
 
     document.getElementById("activitySalesCount").textContent = daySales.length;
     document.getElementById("activityRequestCount").textContent = dayRequests.length;
@@ -9372,6 +9707,21 @@ function renderDailyActivities() {
         daySales.reduce((total, sale) => total + Number(sale.total || 0), 0)
     );
     document.getElementById("activityUserCount").textContent = activeStaff.size;
+
+    renderDayBreakdown(
+        "activityDailyBreakdown",
+        [...perDay.entries()].map(([day, entry]) => ({
+            date: day,
+            cells: [entry.sales, money(entry.amount), entry.requests, entry.staff.size]
+        })),
+        [
+            daySales.length,
+            money(daySales.reduce((total, sale) => total + Number(sale.total || 0), 0)),
+            dayRequests.length,
+            activeStaff.size
+        ],
+        emptyText("activity")
+    );
 
     const requestsTable = document.getElementById("dailyRequestsTable");
     requestsTable.innerHTML = dayRequests.length
@@ -9386,7 +9736,7 @@ function renderDailyActivities() {
                 <td>${safe(request.approvedBy || "-")}</td>
             </tr>
         `).join("")
-        : `<tr><td colspan="7" class="activity-empty">No stock requests for this date.</td></tr>`;
+        : `<tr><td colspan="7" class="activity-empty">${safe(emptyText("stock requests"))}</td></tr>`;
 
     const salesTable = document.getElementById("dailySalesTable");
     salesTable.innerHTML = daySales.length
@@ -9400,7 +9750,7 @@ function renderDailyActivities() {
                 <td>${money(sale.change || 0)}</td>
             </tr>
         `).join("")
-        : `<tr><td colspan="6" class="activity-empty">No sales for this date.</td></tr>`;
+        : `<tr><td colspan="6" class="activity-empty">${safe(emptyText("sales"))}</td></tr>`;
 
     const activitiesTable = document.getElementById("dailyActivitiesTable");
     activitiesTable.innerHTML = dayLog.length
@@ -9413,7 +9763,7 @@ function renderDailyActivities() {
                 <td>${safe(entry.description || "-")}</td>
             </tr>
         `).join("")
-        : `<tr><td colspan="5" class="activity-empty">No staff activity for this date.</td></tr>`;
+        : `<tr><td colspan="5" class="activity-empty">${safe(emptyText("staff activity"))}</td></tr>`;
 
 }
 
@@ -9451,15 +9801,18 @@ window.addEventListener(
 );
 
 
-// Inactivity logout timeout comes from the server (SESSION_IDLE_MINUTES); 15 minutes by default.
-// The client signs out slightly before the server does so the warning is always accurate.
-let INACTIVITY_TIMEOUT = 15 * 60 * 1000;
-let SESSION_WARNING_DURATION = 2 * 60 * 1000;
+// Inactivity logout timeout comes from the server (SESSION_IDLE_MINUTES); 2 minutes by default.
+// A warning appears 30 seconds before. Activity is reported to the server at most every
+// 10 seconds; the server allows a short grace period for that, so it never signs the user
+// out before this timer does.
+let INACTIVITY_TIMEOUT = 2 * 60 * 1000;
+let SESSION_WARNING_DURATION = 30 * 1000;
+const SESSION_HEARTBEAT_INTERVAL = 10 * 1000;
 
 function applySessionConfig() {
-    const seconds = Number(window.appConfig?.sessionIdleSeconds) || 900;
-    INACTIVITY_TIMEOUT = Math.max(60, seconds - 10) * 1000;
-    SESSION_WARNING_DURATION = Math.min(2 * 60 * 1000, Math.floor(INACTIVITY_TIMEOUT / 2));
+    const seconds = Number(window.appConfig?.sessionIdleSeconds) || 120;
+    INACTIVITY_TIMEOUT = Math.max(60, seconds) * 1000;
+    SESSION_WARNING_DURATION = Math.min(30 * 1000, Math.floor(INACTIVITY_TIMEOUT / 2));
 }
 const SESSION_LAST_ACTIVITY_KEY = "bar_session_last_activity";
 let inactivityTimer;
@@ -9522,12 +9875,12 @@ function resetInactivityTimer() {
     hideSessionExpiryWarning();
 
     const now = Date.now();
-    if (now - lastActivityStorageWrite >= 30000) {
+    if (now - lastActivityStorageWrite >= SESSION_HEARTBEAT_INTERVAL) {
         localStorage.setItem(SESSION_LAST_ACTIVITY_KEY, String(now));
         lastActivityStorageWrite = now;
     }
 
-    if (now - lastServerActivity >= 30000) {
+    if (now - lastServerActivity >= SESSION_HEARTBEAT_INTERVAL) {
         lastServerActivity = now;
         window.backendRequest("auth/heartbeat", {
             method: "POST",
