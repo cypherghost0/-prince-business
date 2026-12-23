@@ -32,6 +32,19 @@
                 </div>
             </form>
 
+            <form id="twoFactorEmailStep" class="login-step hidden" onsubmit="submitTwoFactorEmail(event)" novalidate>
+                <h2 class="login-step-title">Add your email</h2>
+                <p class="login-step-hint">Every sign-in is confirmed with a code sent by email. Your account has no
+                    email address yet: enter yours and we will send the code there.</p>
+                <label class="visually-hidden" for="twoFactorEmail">Email address</label>
+                <input id="twoFactorEmail" type="email" placeholder="you@example.com" autocomplete="email"
+                    maxlength="190" required>
+                <button id="twoFactorEmailButton" type="submit">SEND CODE</button>
+                <div class="login-links">
+                    <button type="button" class="secondary-button" onclick="cancelTwoFactorStep()">Back</button>
+                </div>
+            </form>
+
             <form id="twoFactorStep" class="login-step hidden" onsubmit="verifyTwoFactorLogin(event)" novalidate>
                 <h2 class="login-step-title">Two-step verification</h2>
                 <p id="twoFactorHint" class="login-step-hint"></p>
