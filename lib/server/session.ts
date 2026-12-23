@@ -22,6 +22,8 @@ export type SessionData = {
     user_id?: number;
     session_version?: number;
     last_activity?: number;
+    /** When the page was hidden or closed; the session ends unless the page comes back soon (a refresh). */
+    left_at?: number;
     pending_2fa?: CodeSlot & { user_id: number; method: string; expires: number; attempts: number };
     pending_2fa_setup?: CodeSlot & { method: string; expires: number; secret?: string };
 };

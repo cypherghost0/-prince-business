@@ -2,7 +2,7 @@ import "server-only";
 import { randomInt, randomUUID } from "node:crypto";
 import { NextResponse, after, type NextRequest } from "next/server";
 import { query, transaction, isUniqueViolation } from "./db";
-import { SESSION_GRACE_SECONDS, appName, appTimeZone, env, envInt, envList, sessionIdleSeconds } from "./env";
+import { SESSION_GRACE_SECONDS, SESSION_LEAVE_SECONDS, appName, appTimeZone, env, envInt, envList, sessionIdleSeconds } from "./env";
 import { ApiError, fail } from "./errors";
 import {
     burnPasswordCheck, decryptSecret, encryptSecret, hashPassword, randomHex, safeEqual, sha256Hex, verifyPassword,
@@ -146,6 +146,12 @@ class Context {
         if (Date.now() / 1000 - (data.last_activity ?? 0) > sessionIdleSeconds() + SESSION_GRACE_SECONDS) {
             this.session.reset();
             return unauthenticated("Your session expired. Please sign in again.");
+        }
+        // The page was closed or hidden. A refresh loads the page again within seconds (auth/me
+        // then clears left_at); after that the session is over.
+        if (data.left_at !== undefined && Date.now() / 1000 - data.left_at > SESSION_LEAVE_SECONDS) {
+            this.session.reset();
+            return unauthenticated("You were signed out because you left the app. Please sign in again.");
         }
 
         const user = await userById(data.user_id);
@@ -630,6 +636,7 @@ async function handle(ctx: Context): Promise<Result> {
 
     if (action === "auth/me" && method === "GET") {
         const user = await ctx.authenticatedUser(false);
+        delete session.data.left_at;
         session.data.csrf ||= randomHex(32);
         return { payload: { user: user ? selfUser(user) : null, csrf: session.data.csrf, config: clientConfig() } };
     }
@@ -758,6 +765,13 @@ async function handle(ctx: Context): Promise<Result> {
         ctx.requireCsrf();
         session.reset();
         return { payload: { ok: true, csrf: session.data.csrf } };
+    }
+
+    if (action === "auth/leave" && method === "POST") {
+        const user = await ctx.authenticatedUser(false);
+        ctx.requireCsrf();
+        if (user) session.data.left_at = Math.floor(Date.now() / 1000);
+        return { payload: { ok: true } };
     }
 
     if (action === "auth/heartbeat" && method === "POST") {
