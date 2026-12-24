@@ -3,8 +3,9 @@ import "server-only";
 /* Configuration comes from environment variables (Next.js also loads .env / .env.local). */
 
 export function env(key: string, fallback = ""): string {
-    const value = process.env[key];
-    return value === undefined || value === "" ? fallback : value;
+    // Values pasted into a hosting dashboard often carry spaces or quotes: ignore them.
+    const value = (process.env[key] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+    return value === "" ? fallback : value;
 }
 
 export function envInt(key: string, fallback: number): number {

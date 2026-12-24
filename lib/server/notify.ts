@@ -18,7 +18,10 @@ export function smsDriver(): string {
 }
 
 export function mailDriver(): string {
-    const driver = env("MAIL_DRIVER", "none").toLowerCase();
+    // With a Resend key and no valid MAIL_DRIVER, Resend is used.
+    const fallback = env("RESEND_API_KEY") !== "" ? "resend" : "none";
+    let driver = env("MAIL_DRIVER", fallback).toLowerCase();
+    if (!["brevo", "resend", "log", "none"].includes(driver)) driver = fallback;
     if (driver === "log" && isProduction()) return "none";
     return ["brevo", "resend", "log"].includes(driver) ? driver : "none";
 }
