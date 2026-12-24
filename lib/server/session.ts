@@ -26,6 +26,8 @@ export type SessionData = {
     left_at?: number;
     /** email: an address entered at sign-in by a user who has none; saved once its code is confirmed. */
     pending_2fa?: CodeSlot & { user_id: number; method: string; expires: number; attempts: number; email?: string };
+    /** A new email address the signed-in user is confirming with a code. */
+    pending_email_change?: CodeSlot & { email: string; attempts: number };
     pending_2fa_setup?: CodeSlot & { method: string; expires: number; secret?: string };
 };
 
