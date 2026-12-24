@@ -984,6 +984,11 @@ function startApplication() {
 
     setupInactivityTimeout();
 
+    if (!currentUser.email) {
+        openProfileModal();
+        showToast("Add your email address: your sign-in codes are sent there.", "warning");
+    }
+
 }
 
 
@@ -1791,6 +1796,7 @@ function openProfileModal() {
     document.getElementById("profileName").value = account.name || "";
     document.getElementById("profilePhone").value = account.phone || "";
     document.getElementById("profileEmail").value = account.email || "";
+    resetProfileEmailCode();
     document.getElementById("profileUsername").value = account.username || "";
     document.getElementById("profileProvince").value = addressParts.province || "";
     document.getElementById("profileDistrict").value = addressParts.district || "";
@@ -1807,7 +1813,42 @@ function openProfileModal() {
 function closeProfileModal() {
     document.getElementById("profileModal").classList.add("hidden");
     document.getElementById("profileForm").reset();
+    resetProfileEmailCode();
 }
+
+/* A new email address is confirmed with a code sent to it before it is saved. */
+let profileEmailCodeFor = "";
+
+function resetProfileEmailCode() {
+    profileEmailCodeFor = "";
+    document.getElementById("profileEmailCode").value = "";
+    document.getElementById("profileEmailCodeRow").classList.add("hidden");
+}
+
+async function sendProfileEmailCode() {
+    const email = document.getElementById("profileEmail").value.trim().toLowerCase();
+    const button = document.getElementById("profileEmailResend");
+    setButtonLoading(button, true, "Sending…");
+    try {
+        const result = await window.backendRequest("auth/profile/email-code", { method: "POST", body: { email } });
+        profileEmailCodeFor = email;
+        document.getElementById("profileEmailCodeHint").textContent =
+            `We sent a 6-digit code to ${result.destination}. Enter it, then save. Check your spam folder if it does not arrive.`;
+        document.getElementById("profileEmailCodeRow").classList.remove("hidden");
+        document.getElementById("profileEmailCode").focus();
+        return true;
+    } catch (error) {
+        showToast(error.message, "error");
+        return false;
+    } finally {
+        setButtonLoading(button, false);
+    }
+}
+
+document.getElementById("profileEmail").addEventListener("input", function () {
+    if (profileEmailCodeFor && this.value.trim().toLowerCase() !== profileEmailCodeFor)
+        resetProfileEmailCode();
+});
 
 document.getElementById("profileImage").addEventListener("change", function () {
     const file = this.files[0];
@@ -1841,8 +1882,19 @@ document.getElementById("profileForm").addEventListener("submit", async function
         return;
     }
 
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        showToast("Enter a valid email address or leave it empty.", "error");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        showToast("Enter a valid email address. Your sign-in codes are sent there.", "error");
+        return;
+    }
+
+    const emailChanged = email.toLowerCase() !== String(currentUser.email || "").toLowerCase();
+    const emailCode = document.getElementById("profileEmailCode").value.replace(/\s+/g, "");
+    if (emailChanged && profileEmailCodeFor !== email.toLowerCase()) {
+        await sendProfileEmailCode();
+        return;
+    }
+    if (emailChanged && !/^[0-9]{6}$/.test(emailCode)) {
+        showToast("Enter the 6-digit code we emailed to your new address.", "error");
         return;
     }
 
@@ -1860,6 +1912,8 @@ document.getElementById("profileForm").addEventListener("submit", async function
     setButtonLoading(submitButton, true, "Saving…");
     try {
         const body = { phone, email, address, addressParts };
+        if (emailChanged)
+            body.emailCode = emailCode;
         if (image)
             body.image = await readFileAsDataUrl(image);
 
@@ -1876,7 +1930,7 @@ document.getElementById("profileForm").addEventListener("submit", async function
         document.getElementById("sidebarProfileImage").src = safeImageSrc(currentUser.image);
         updateDashboardWelcome();
         closeProfileModal();
-        showToast("Your profile was updated.");
+        showToast(emailChanged ? "Your profile and new email address were saved." : "Your profile was updated.");
     } catch (error) {
         showToast(error.message || "The profile could not be updated. Please try again.", "error");
     } finally {

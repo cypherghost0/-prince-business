@@ -432,6 +432,11 @@ function secondFactorDestination(user: UserRow, method: string): string {
     fail("Unsupported verification method.", 422);
 }
 
+async function assertEmailFree(email: string, userId: number): Promise<void> {
+    const taken = await query("SELECT 1 FROM users WHERE lower(email) = $1 AND id <> $2", [email, userId]);
+    if (taken.rowCount) fail("This email address is already used by another account.", 409);
+}
+
 /** Generates a 6-digit code into a session slot and sends it. Returns the masked destination. */
 async function issueCode(ctx: Context, slot: CodeSlot, user: UserRow, method: string, purpose: string): Promise<string> {
     const destination = secondFactorDestination(user, method);
@@ -735,8 +740,7 @@ async function handle(ctx: Context): Promise<Result> {
         if (user.email) fail("Your account already has an email address. Sign in again.", 409);
         const email = validateEmail((await ctx.body()).email);
         if (email === null) fail("Enter your email address.", 422);
-        const taken = await query("SELECT 1 FROM users WHERE lower(email) = $1 AND id <> $2", [email, user.id]);
-        if (taken.rowCount) fail("This email address is already used by another account.", 409);
+        await assertEmailFree(email, user.id);
         if (pending.sent_at && Date.now() / 1000 - pending.sent_at < 30) fail("Wait 30 seconds before requesting another code.", 429);
         await ctx.throttle("2fa-send", 6, 60);
         pending.email = email;
@@ -830,17 +834,47 @@ async function handle(ctx: Context): Promise<Result> {
         if (phoneChanged && normalizePhone(String(changes.phone)) === null) {
             fail("Enter a valid phone number, for example 0788123456.", 422);
         }
+        // Sign-in codes go to this address, so it is required, and a new one must be confirmed
+        // with a code sent to it (a typo would otherwise lock the user out at the next sign-in).
         const email = "email" in body ? validateEmail(body.email) : (user.email || null);
+        if (email === null) fail("An email address is required: your sign-in codes are sent there.", 422);
+        if (email !== (user.email || "").toLowerCase()) {
+            const pending = session.data.pending_email_change;
+            if (!pending || pending.email !== email || (pending.code_expires ?? 0) < Date.now() / 1000) {
+                fail("Confirm your new email address with the code we send to it.", 428);
+            }
+            if (!codeMatches(pending, String(body.emailCode ?? ""))) {
+                pending.attempts += 1;
+                if (pending.attempts >= 5) delete session.data.pending_email_change;
+                fail("The email confirmation code is incorrect or expired.", 422);
+            }
+            await assertEmailFree(email, user.id);
+            delete session.data.pending_email_change;
+        }
 
-        if ((user.two_factor_method === "sms" && phoneChanged) ||
-            (user.two_factor_method === "email" && email !== (user.email || null))) {
-            fail("Turn off two-step verification before changing the phone number or email it uses.", 409);
+        if (user.two_factor_method === "sms" && phoneChanged) {
+            fail("Turn off two-step verification before changing the phone number it uses.", 409);
         }
 
         await query("UPDATE users SET email = $1, profile_json = $2::jsonb WHERE id = $3", [
             email, JSON.stringify(profileFields({ ...profile, ...changes })), user.id,
         ]);
         return { payload: { user: selfUser((await userById(user.id))!) } };
+    }
+
+    if (action === "auth/profile/email-code" && method === "POST") {
+        const user = await ctx.authenticatedUser(true);
+        ctx.requireCsrf();
+        const email = validateEmail((await ctx.body()).email);
+        if (email === null) fail("Enter your email address.", 422);
+        if (email === (user.email || "").toLowerCase()) fail("This is already your email address.", 422);
+        await assertEmailFree(email, user.id);
+        const previous = session.data.pending_email_change;
+        if (previous?.sent_at && Date.now() / 1000 - previous.sent_at < 30) fail("Wait 30 seconds before requesting another code.", 429);
+        await ctx.throttle("2fa-send", 6, 60);
+        session.data.pending_email_change = { email, attempts: 0 };
+        const destination = await issueCode(ctx, session.data.pending_email_change, { ...user, email }, "email", "email confirmation");
+        return { payload: { ok: true, destination } };
     }
 
     if (action === "auth/2fa/setup" && method === "POST") {

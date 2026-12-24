@@ -2352,8 +2352,18 @@
                 <label for="profilePhone">Phone number *</label>
                 <input id="profilePhone" type="tel" required autocomplete="tel">
 
-                <label for="profileEmail">Email address</label>
-                <input id="profileEmail" type="email" maxlength="190" autocomplete="email" placeholder="Used for verification codes and notifications">
+                <label for="profileEmail">Email address *</label>
+                <input id="profileEmail" type="email" maxlength="190" autocomplete="email" required
+                    aria-describedby="profileEmailHint" placeholder="you@example.com">
+                <small id="profileEmailHint">Your sign-in codes are sent here. A new address is confirmed with a code.</small>
+
+                <div id="profileEmailCodeRow" class="hidden">
+                    <label for="profileEmailCode">Confirmation code</label>
+                    <input id="profileEmailCode" class="code-input" type="text" inputmode="numeric" pattern="[0-9]*"
+                        maxlength="6" autocomplete="one-time-code" placeholder="••••••" aria-describedby="profileEmailCodeHint">
+                    <small id="profileEmailCodeHint"></small>
+                    <button type="button" id="profileEmailResend" class="link-button" onclick="sendProfileEmailCode()">Send a new code</button>
+                </div>
 
                 <label>Address</label>
                 <div class="address-grid">
